@@ -28,6 +28,14 @@ args:
     description: JAVA_HOME inside the sandbox
     env: JAVA_HOME
 
+  # Placeholder only: apps (Spring AI, the OpenAI SDKs) treat an empty
+  # OPENAI_API_KEY as "not configured". The sbx proxy injects the real key on
+  # requests to api.openai.com once `sbx secret set openai` has been run.
+  openaiApiKey:
+    default: proxy-managed
+    description: Placeholder; the sbx proxy injects the real key (sbx secret set openai)
+    env: OPENAI_API_KEY
+
 capabilities:
   - type: com.docker.sandbox/network-policy@1
     config:
@@ -51,6 +59,9 @@ capabilities:
           - raw.githubusercontent.com
           - api.github.com
           - objects.githubusercontent.com
+
+          # OpenAI; the proxy injects the key (see openaiApiKey above).
+          - api.openai.com
 
   - type: com.docker.sandbox/lifecycle@1
     config:
