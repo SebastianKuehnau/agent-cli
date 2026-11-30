@@ -614,3 +614,13 @@ init_preset() {
     grep -q 'api.github.com' "$spec" || fail "preset '$name' does not allow api.github.com"
   done
 }
+
+@test "vaadin presets carry the OPENAI_API_KEY placeholder and allow api.openai.com (#55)" {
+  local name spec
+  for name in vaadin vaadin-claude; do
+    spec="$BATS_TEST_DIRNAME/../../presets/$name/spec.yaml"
+    grep -q 'env: OPENAI_API_KEY' "$spec" || fail "preset '$name' has no OPENAI_API_KEY arg"
+    grep -q 'default: proxy-managed' "$spec" || fail "preset '$name' placeholder is not proxy-managed"
+    grep -q -- '- api.openai.com' "$spec" || fail "preset '$name' does not allow api.openai.com"
+  done
+}

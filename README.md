@@ -119,6 +119,21 @@ Options:
   --help, -h    Show this help.
 ```
 
+### Using OpenAI inside a sandbox
+
+The `vaadin` and `vaadin-claude` presets set `OPENAI_API_KEY=proxy-managed` and allow
+`api.openai.com`, because apps such as Spring AI treat an empty variable as "not configured". The
+value is only a placeholder: the real key is injected by the sbx proxy once you register it on the host.
+
+```bash
+sbx secret set -g openai -t "$OPENAI_API_KEY"                        # all future sandboxes
+sbx secret set openai --sandbox <sandbox-name> -t "$OPENAI_API_KEY"  # an existing one
+```
+
+Without that secret the app calls OpenAI and gets a 401 rather than its own "not configured" message.
+An existing sandbox only gets the variable after it is rebuilt from the changed kit. `generic` sets
+nothing; add the same `args:` entry to your project kit if you need it.
+
 ### Initialise a project
 
 Once per project:
