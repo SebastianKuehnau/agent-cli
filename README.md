@@ -121,7 +121,7 @@ Options:
 
 ### Using OpenAI inside a sandbox
 
-The `vaadin` and `vaadin-claude` presets set `OPENAI_API_KEY=proxy-managed` and allow
+All presets set `OPENAI_API_KEY=proxy-managed` and allow
 `api.openai.com`, because apps such as Spring AI treat an empty variable as "not configured". The
 value is only a placeholder: the real key is injected by the sbx proxy once you register it on the host.
 
@@ -131,8 +131,7 @@ sbx secret set openai --sandbox <sandbox-name> -t "$OPENAI_API_KEY"  # an existi
 ```
 
 Without that secret the app calls OpenAI and gets a 401 rather than its own "not configured" message.
-An existing sandbox only gets the variable after it is rebuilt from the changed kit. `generic` sets
-nothing; add the same `args:` entry to your project kit if you need it.
+An existing sandbox only gets the variable after it is rebuilt from the changed kit.
 
 ### Initialise a project
 
@@ -161,7 +160,7 @@ task-agent --init vaadin-claude
 
 | Preset | Contains |
 | --- | --- |
-| `generic` | JDK 25 and `JAVA_HOME`, Maven and GitHub network access, and a Claude Code update. Deliberately small. |
+| `generic` | JDK 25 and `JAVA_HOME`, the `OPENAI_API_KEY` placeholder, Maven and GitHub network access, and a Claude Code update. Deliberately small. |
 | `vaadin` | the above, plus the Vaadin skills and MCP, and Node with Playwright browsers |
 | `vaadin-claude` | the above, plus general engineering skills and a status line showing context-window usage |
 
