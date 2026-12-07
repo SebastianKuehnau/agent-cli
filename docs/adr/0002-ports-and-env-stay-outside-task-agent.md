@@ -103,3 +103,23 @@ The decision is unchanged, and one of its premises is gone in a way that support
 - Environment variables are v3 `args` with `env:`. Their `default` is a literal in the kit file, so
   committing a secret is still the only way to put one there; interpolation of `${VAR}` in an arg
   default was not measured.
+
+## Re-measured on sbx v0.55.0 (2026-12-07)
+
+The decision is unchanged. Two licence premises above were wrong, and the route that does work
+needs no passthrough either ([#57](https://github.com/SebastianKuehnau/agent-cli/issues/57)).
+
+- **The offline-key mount from v0.48.0 does not work with a real key.** It was measured with a dummy
+  file only. `com.vaadin:license-checker` binds an offline key to a machine ID, and `mid2` is derived
+  from the home directory's path and timestamps. A sandbox's machine ID differs from the host's and
+  changes on every recreate, so a host key fails the check inside a sandbox.
+- **"There is no request for the proxy to rewrite" holds for the offline key only.** The `proKey` is
+  validated online: the checker sends it as a `Cookie: proKey=…` header to
+  `tools.vaadin.com/vaadin-license-server/licenses/pro`. `sbx secret set-custom` with
+  `--header Cookie`, `--env VAADIN_PRO_KEY` and a `pro-`-prefixed placeholder delivers the key there
+  without it entering the sandbox. Measured: `"result":"ok"` with the placeholder, `"notfound"` with
+  a made-up key.
+
+This is host-side setup the user does once, documented in `README.md`. `task-agent` stays out of it;
+the only repository change is `tools.vaadin.com` in the Vaadin presets' runtime allowlist, which is
+kit content.
