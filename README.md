@@ -258,59 +258,58 @@ by recreating it, which `task-agent <branch>` offers to do.
 
 #### Vaadin licence in the sandbox
 
-Vaadin Pro components and TestBench need a licence, and **`task-agent` does not deliver one**. This
-section records what was measured against `sbx` v0.39.0, and again against v0.48.0, so you do not
-have to rediscover it.
-
-The two Vaadin licence kinds behave differently, and that decides everything:
-
-| Kind | Validated | Needs to be *inside* the sandbox? |
-| --- | --- | --- |
-| `proKey` (development builds) | online, interactively via your Vaadin account | — interactive login is a non-starter in a sandbox |
-| `offlineKey` / `offlineKeyV2` (production builds) | locally, against a signature | **yes** |
-
-Vaadin's own [licence documentation](https://vaadin.com/docs/latest/flow/configuration/licenses) names
-the offline key as the container answer: place the file in the build's home directory, or pass it via
-the `vaadin.offlineKey` system property or the `VAADIN_OFFLINE_KEY` environment variable.
-
-Three things that do **not** work, each verified:
-
-- **`sbx secret set-custom`** delivers a *placeholder* to the sandbox, not the secret. Its own output
-  says `Generated placeholder: sbx-cs-…`; the real value is substituted by the proxy into outbound
-  request headers. An offline key is checked locally, so there is no request to rewrite and the
-  placeholder fails the signature check.
-- **Kit variables do not interpolate.** Measured with v2 `environment.variables`: a kit declaring
-  `${VAADIN_OFFLINE_KEY}` delivers the literal string `${VAADIN_OFFLINE_KEY}`. In v3 a variable is an
-  `args` entry whose `default` is likewise a literal in the kit file. Either way, putting the real
-  value in the kit means committing it.
-- **`sbx setup`** imports secrets only for the built-in agent services, not arbitrary ones.
-
-What **does** work, since `sbx mount` (measured on v0.48.0): mount your offline key file read-only
-into the running sandbox, at the path Vaadin looks for it.
+Vaadin Pro components and TestBench need a licence, and **`task-agent` does not deliver one**. What
+works is a one-time `sbx` secret on your host. It carries your `proKey` to Vaadin's licence server
+without the key ever entering a sandbox. Measured on `sbx` v0.55.0 (issue #57).
 
 ```bash
-task-agent --list                             # find the sandbox name
-sbx mount agent-my-app-feature-x-a1b2c3 \
-  ~/.vaadin/offlineKey:/home/agent/.vaadin/offlineKey:ro
+sbx secret set-custom --host tools.vaadin.com --header Cookie \
+  --env VAADIN_PRO_KEY --placeholder 'pro-sbx-{rand}' \
+  --command "$(command -v jq) -r .proKey $HOME/.vaadin/proKey"
 ```
 
-- The key is **not copied** into the sandbox or into any file you could commit. It is a bind mount of
-  the file on your host, and `:ro` keeps the agent from changing it.
-- It **survives** stopping and starting the sandbox, so `task-agent <branch>` and `task-agent --here`
-  re-attach with the key still there.
-- It does **not survive** the sandbox being recreated: after `--done` or a kit rebuild, mount it
-  again.
-- Mount the **file**, not the whole `~/.vaadin` directory, which would expose everything in it, and
-  read-write by default.
-- `~/.vaadin` inside the sandbox then belongs to `root`, so nothing else can be written there.
-- A single-file mount follows the file, not its name: if something *replaces* `offlineKey` on your
-  host instead of rewriting it, the sandbox keeps seeing the old one until you mount it again.
+How this works, read from `com.vaadin:license-checker` 3.1.6:
 
-Only the mount was measured, with a dummy file — not a real Vaadin build accepting a real key.
+- The licence checker reads the key from `VAADIN_PRO_KEY` (before `~/.vaadin/proKey`), and accepts a
+  value starting with `pro-` as a key. Inside the sandbox that value is the placeholder.
+- It validates the key **online**, sending it as a `Cookie: proKey=…` header to
+  `https://tools.vaadin.com/vaadin-license-server/licenses/pro`. The sbx proxy replaces the
+  placeholder in that header with your real key. Measured: the server answers `"result":"ok"` with
+  the placeholder, and `"notfound"` for a made-up key.
+- `--header Cookie` is required. Without it the proxy only fills `Authorization`, `X-Api-Key` and the
+  other default headers, and the licence server never sees the key. `sbx secret ls` warns about such a
+  secret. Fix one you already have with
+  `sbx secret set-custom --placeholder <placeholder> --header Cookie`.
+- `--command` stores a *source*, like the GitHub secret below. sbx runs it on the host when the secret
+  is needed, so a renewed `proKey` is picked up without setting the secret again. You need a `proKey`
+  on the host first: log in once in a local Vaadin project, or run
+  `mvn com.vaadin:vaadin-maven-plugin:download-license`.
+- The `vaadin` and `vaadin-claude` presets allow `tools.vaadin.com` at runtime. A kit that started from
+  `generic` must add it to its `network-policy@1` `runtime.allow` list.
+- The secret is global. Add `--sandbox <name>` to limit it to one sandbox. A global and a
+  sandbox-scoped secret with the same `--env` name conflict: in the measurement the global
+  placeholder won.
 
-The other option is to publish the key yourself with `sbx create --env`, outside `task-agent`. Adding
-a `--env` passthrough to `task-agent`, or a Vaadin-specific mount step, is a deliberate non-decision —
-see [ADR 0002](docs/adr/0002-ports-and-env-stay-outside-task-agent.md).
+Only the server's answer to the checker's request was measured, not a full Vaadin build with a Pro
+component.
+
+What does **not** work, each verified:
+
+- **Mounting an offline key** (`offlineKey` / `offlineKeyV2`). Earlier versions of this README
+  recommended `sbx mount … ~/.vaadin/offlineKey`, measured with a dummy file only. An offline key is
+  bound to a machine ID, and `mid2` is derived from the home directory's path and timestamps. A
+  sandbox has a different machine ID than your host, and every recreated sandbox gets a new one. Your
+  host's offline key therefore fails the check inside a sandbox.
+- **Kit variables.** They do not interpolate: a kit declaring `${VAADIN_PRO_KEY}` delivers that
+  literal string. Putting the real value in the kit means committing it.
+- **`sbx setup`** imports secrets only for the built-in agent services, not arbitrary ones.
+
+If no key is found, the checker falls back to a browser login. It logs a `vaadin.com` URL and polls
+`vaadin.com` until the login completes, with no callback to `localhost`. Opening that URL in your host
+browser should therefore work too. This was not measured.
+
+See also [ADR 0002](docs/adr/0002-ports-and-env-stay-outside-task-agent.md) for why `task-agent`
+forwards no `--env`.
 
 #### GitHub in the sandbox
 

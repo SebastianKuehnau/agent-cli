@@ -624,3 +624,11 @@ init_preset() {
     grep -q -- '- api.openai.com' "$spec" || fail "preset '$name' does not allow api.openai.com"
   done
 }
+
+@test "vaadin presets allow the licence server at runtime (#57)" {
+  local name spec
+  for name in vaadin vaadin-claude; do
+    spec="$BATS_TEST_DIRNAME/../../presets/$name/spec.yaml"
+    grep -q -- '- tools.vaadin.com' "$spec" || fail "preset '$name' does not allow tools.vaadin.com"
+  done
+}

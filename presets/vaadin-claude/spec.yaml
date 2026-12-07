@@ -87,6 +87,11 @@ capabilities:
           - mcp.vaadin.com
           - www.javadocs.dev
 
+          # Vaadin licence server: the licence checker validates a proKey here
+          # online. See the README for the custom secret that carries the key
+          # without it ever entering the sandbox (issue #57).
+          - tools.vaadin.com
+
           # Playwright browsers: primary host plus the installer's fallback.
           - cdn.playwright.dev
           - playwright.download.prss.microsoft.com
