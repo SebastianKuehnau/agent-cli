@@ -1,0 +1,373 @@
+# syntax=docker/sandbox-kit:3
+# @format 1
+# task-agent: agent=__AGENT__
+schemaVersion: "3"
+kind: mixin
+displayName: __PROJECT__ dev environment
+description: __SUMMARY__
+
+# Written by `task-agent --init __SELECTION__`.
+# It is yours now: add what you need, delete what you don't. The first two lines
+# are load-bearing. Without the first, sbx parses this file as a Dockerfile. The
+# second says which agent task-agent starts: claude, codex, copilot, antigravity.
+# Changing it does not change the plugin steps below, which are per agent.
+#
+# This kit is composed with the agent's own image (Debian 13), which ships
+# Docker, git, gh, jq, curl and sudo, but no JDK and no Node. To install more,
+# append an install hook:
+#
+#     - description: Install protobuf
+#       user: "0"
+#       command: "apt-get update -qq && apt-get install -y -qq protobuf-compiler"
+#
+# Install hooks see only PATH, HOME and a few shell basics; any other variable
+# must be listed in the hook's `env:`. The install phase has its own network
+# allowlist, closed before the agent starts.
+
+# v3 has no `environment:` block; a container variable is an arg with `env:`.
+args:
+  # A symlink, so it stays right when the JDK below changes.
+  javaHome:
+    default: /usr/lib/jvm/default-java
+    description: JAVA_HOME inside the sandbox
+    env: JAVA_HOME
+
+  # @if jbr
+  # JVM arguments that let a running application pick up recompiled classes.
+  # Without autoHotswap nothing is swapped unless a debugger does it, and there
+  # is none in here. Not in JAVA_TOOL_OPTIONS on purpose: sbx keeps its proxy
+  # settings there, and every JVM, Maven included, would load the agent.
+  hotswapOpts:
+    default: "-XX:+AllowEnhancedClassRedefinition -XX:HotswapAgent=fatjar -DautoHotswap=true"
+    description: JVM arguments that enable HotswapAgent
+    env: HOTSWAP_OPTS
+  # @endif
+
+  # Placeholder only: apps (Spring AI, the OpenAI SDKs) treat an empty
+  # OPENAI_API_KEY as "not configured". The sbx proxy injects the real key on
+  # requests to api.openai.com once `sbx secret set openai` has been run.
+  openaiApiKey:
+    default: proxy-managed
+    description: Placeholder; the sbx proxy injects the real key (sbx secret set openai)
+    env: OPENAI_API_KEY
+
+capabilities:
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      # Open only while the install hooks run.
+      install:
+        allow:
+          # apt: the two sources the agent images configure.
+          - deb.debian.org
+          - dhi.io
+
+          # @if temurin
+          # The JDK: Adoptium's API redirects to a GitHub release.
+          - api.adoptium.net
+          # @endif
+          # @if jbr
+          # The JDK, and HotswapAgent from its GitHub release.
+          - cache-redirector.jetbrains.com
+          # @endif
+          - github.com
+          - release-assets.githubusercontent.com
+
+          # @if vaadin skills
+          # Agent plugins.
+          - codeload.github.com
+          - raw.githubusercontent.com
+
+          # @endif
+          # @if playwright
+          # npx fetching Playwright, and the browsers it downloads. Chromium itself
+          # comes from Chrome for Testing on storage.googleapis.com — a broad host,
+          # which is why it is allowed for the install phase only.
+          - registry.npmjs.org
+          - cdn.playwright.dev
+          - playwright.download.prss.microsoft.com
+          - storage.googleapis.com
+          # @endif
+
+      runtime:
+        allow:
+          # Maven. No `mvn` in the image; the wrapper downloads it from here.
+          - repo.maven.apache.org
+          - repo1.maven.org
+          - central.sonatype.com
+
+          # git over HTTPS, gh, releases, raw files.
+          - github.com
+          - codeload.github.com
+          - raw.githubusercontent.com
+          - api.github.com
+          - objects.githubusercontent.com
+          - release-assets.githubusercontent.com
+
+          # OpenAI; the proxy injects the key (see openaiApiKey above).
+          - api.openai.com
+
+          # @if vaadin
+          # Vaadin docs, MCP, Javadoc.
+          - vaadin.com
+          - mcp.vaadin.com
+          - www.javadocs.dev
+
+          # Vaadin's frontend build installs its own Node and npm packages.
+          - nodejs.org
+          - registry.npmjs.org
+
+          # Vaadin licence server: the licence checker validates a proKey here
+          # online. See the README for the custom secret that carries the key
+          # without it ever entering the sandbox (issue #57).
+          - tools.vaadin.com
+
+          # @endif
+          # @if playwright
+          # Playwright browsers: primary host plus the installer's fallback.
+          - cdn.playwright.dev
+          - playwright.download.prss.microsoft.com
+
+          # @endif
+          # @if docker
+          # Docker Hub and the GitHub container registry. The sandbox runs its own
+          # Docker daemon, so `docker run` and Compose work without the host's.
+          - registry-1.docker.io
+          - auth.docker.io
+          - production.cloudflare.docker.com
+          - production.cloudfront.docker.com
+          - docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com
+          - ghcr.io
+          - pkg-containers.githubusercontent.com
+          # @endif
+
+  # @if port8080
+  # sbx picks the host port; `sbx port ls <sandbox>` shows it. The application
+  # must listen on 0.0.0.0, not only on localhost.
+  - type: com.docker.sandbox/port@1
+    config:
+      name: web
+      container: 8080
+
+  # @endif
+  # @if jbr
+  # Read by the agent, whichever it is: sbx puts it where that agent looks.
+  - type: com.docker.sandbox/agent-context@1
+    config:
+      content: |
+        # Hotswapping Java classes
+
+        The JDK in this sandbox is JetBrains Runtime with HotswapAgent. An
+        application started with the JVM arguments in $HOTSWAP_OPTS picks up
+        recompiled classes while it runs, so start the project's application
+        with them whenever you expect to change its code:
+
+            ./mvnw spring-boot:run -Dspring-boot.run.jvmArguments="$HOTSWAP_OPTS"
+
+        After changing Java code, run `./mvnw compile` and leave the application
+        running. Restart it only when the change has no effect.
+
+        - The arguments belong to the application's JVM. If the project already
+          sets JVM arguments, add these to them.
+        - Never put them in JAVA_TOOL_OPTIONS, which holds the sandbox's proxy
+          settings, or in MAVEN_OPTS.
+        - With spring-boot-devtools on the classpath, also pass
+          -Dspring.devtools.restart.enabled=false, or it restarts the application
+          on every compile.
+
+  # @endif
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      install:
+        # The agent is baked into its image, and nothing in the sandbox ever
+        # updates it — an image a few weeks old means an agent a few weeks old
+        # (issue #19). This brings it to the current release when the sandbox is
+        # built.
+        #
+        # `|| true` on purpose: an update that cannot reach the network must not
+        # fail sandbox creation. The version from the image still works, so a
+        # best-effort refresh is worth strictly more than a sandbox that refuses
+        # to start when you are offline.
+        # @if claude
+        - description: Update Claude Code
+          user: "1000"
+          command: "claude update || true"
+        # @endif
+        # @if codex
+        - description: Update Codex
+          user: "1000"
+          command: "timeout 120 codex update </dev/null || true"
+        # @endif
+        # @if copilot
+        - description: Update GitHub Copilot CLI
+          user: "1000"
+          command: "timeout 120 copilot update </dev/null || true"
+        # @endif
+        # @if antigravity
+        - description: Update Antigravity
+          user: "1000"
+          command: "timeout 120 agy update </dev/null || true"
+        # @endif
+
+        # A failed download fails the sandbox build: a sandbox that silently has
+        # another JDK than the one asked for would be worse than none.
+        #
+        # p11-kit writes the JDK's truststore from the system's certificates,
+        # which include the sbx proxy's. The truststore a JDK ships with does not
+        # know that proxy, and HTTPS through it fails with "PKIX path building
+        # failed".
+        # @if playwright
+        #
+        # Node is here for Playwright's installer only.
+        # @endif
+        - description: Install __JDK__
+          user: "0"
+          command: |
+            set -e
+            apt-get update -qq
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get install -y -qq --no-install-recommends ca-certificates p11-kit
+            # @if playwright
+            apt-get install -y -qq --no-install-recommends nodejs npm
+            # @endif
+            case "$(uname -m)" in
+              x86_64) arch=x64 ;;
+              aarch64) arch=aarch64 ;;
+              *) echo "No __JDK__ build for $(uname -m)" >&2; exit 1 ;;
+            esac
+            # @if jbr
+            url="https://cache-redirector.jetbrains.com/intellij-jbr/jbr-__JBR_VERSION__-linux-${arch}-__JBR_BUILD__.tar.gz"
+            # @endif
+            # @if temurin
+            url="https://api.adoptium.net/v3/binary/latest/__JDK_MAJOR__/ga/linux/${arch}/jdk/hotspot/normal/eclipse"
+            # @endif
+            jdk=/usr/lib/jvm/__JDK__
+            curl -fsSL --retry 3 -o /tmp/jdk.tgz "$url" || { echo "Could not download __JDK__ from $url" >&2; exit 1; }
+            rm -rf "$jdk"
+            mkdir -p "$jdk"
+            tar -xzf /tmp/jdk.tgz -C "$jdk" --strip-components=1
+            rm -f /tmp/jdk.tgz
+            [ -x "$jdk/bin/javac" ] || { echo "$url is not a JDK" >&2; exit 1; }
+            # @if jbr
+            mkdir -p "$jdk/lib/hotswap"
+            curl -fsSL --retry 3 -o "$jdk/lib/hotswap/hotswap-agent.jar" https://github.com/HotswapProjects/HotswapAgent/releases/download/RELEASE-2.0.5/hotswap-agent-2.0.5.jar
+            # @endif
+            # Java 8 keeps its truststore under jre/.
+            security="$jdk/lib/security"
+            [ -d "$jdk/jre/lib/security" ] && security="$jdk/jre/lib/security"
+            update-ca-certificates
+            trust extract --format=java-cacerts --filter=ca-anchors --purpose=server-auth --overwrite "$security/cacerts"
+            chmod 644 "$security/cacerts"
+            ln -sfn "$jdk" /usr/lib/jvm/default-java
+            for tool in "$jdk"/bin/*; do ln -sfn "/usr/lib/jvm/default-java/bin/${tool##*/}" /usr/local/bin/; done
+            java -version
+
+        # @if vaadin skills
+        # Plugins are cloned from github.com. If a step fails with "HTTPS
+        # authentication failed", the stored sbx `github` secret is invalid: the
+        # proxy sends it with every github.com request, and GitHub rejects a bad
+        # token even for public repositories. See the README, "GitHub in the
+        # sandbox" (issue #52).
+        # @endif
+        # @if vaadin
+        #
+        # Brings the Vaadin skills *and* the Vaadin MCP — no `sbx mcp add` needed.
+        - description: Install the Vaadin plugin
+          user: "1000"
+          # @if claude
+          command: "claude plugin marketplace add vaadin/agent-marketplace && claude plugin install vaadin-skills@vaadin-marketplace"
+          # @endif
+          # @if codex
+          command: "codex plugin marketplace add vaadin/agent-marketplace --ref main && codex plugin add vaadin-skills@vaadin-marketplace"
+          # @endif
+          # @if copilot
+          command: "copilot plugin marketplace add vaadin/agent-marketplace && copilot plugin install vaadin-skills@vaadin-marketplace"
+          # @endif
+          # @if antigravity
+          command: "agy plugin install https://github.com/vaadin/agent-skills </dev/null"
+          # @endif
+        # @endif
+
+        # @if skills
+        # General engineering skills: tdd, code-review, diagnosing-bugs, ...
+        - description: Install the mattpocock skills plugin
+          user: "1000"
+          # @if claude
+          command: "claude plugin marketplace add anthropics/claude-plugins-official && claude plugin install mattpocock-skills@claude-plugins-official"
+          # @endif
+          # @if codex
+          command: "codex plugin marketplace add anthropics/claude-plugins-official && codex plugin add mattpocock-skills@claude-plugins-official"
+          # @endif
+          # @if copilot
+          command: "copilot plugin marketplace add mattpocock/skills && copilot plugin install mattpocock-skills@mattpocock"
+          # @endif
+          # @if antigravity
+          command: "agy plugin install https://github.com/mattpocock/skills </dev/null"
+          # @endif
+        # @endif
+
+        # @if playwright
+        # No browsers in the image. The system libraries need root, the browser
+        # itself belongs in the agent's ~/.cache — so two steps, as two users.
+        #
+        # HOME=/root is load-bearing: hooks inherit the image's HOME
+        # (/home/agent) whatever their user, so without it root's npx writes a
+        # root-owned ~/.npm into the agent's home and the next step fails with
+        # EACCES.
+        - description: Install Playwright's system dependencies
+          user: "0"
+          command: "HOME=/root npx --yes playwright install-deps chromium"
+        - description: Install the Playwright browser
+          user: "1000"
+          command: "npx --yes playwright install chromium"
+        # @endif
+
+        # @if statusline
+        # Status line: "<model> [####------] 42%" — the model and how much of the
+        # context window is used. The script itself is written by `files:` below.
+        #
+        # ~/.claude/settings.json is container-local and seeded by Docker
+        # Sandboxes, so this step *merges* into it and never overwrites it.
+        # ~/.claude/skills, by contrast, is a read-write mount of the host
+        # directory — never write there.
+        - description: Configure the status line
+          user: "1000"
+          command: |
+            set -e
+            mkdir -p "$HOME/.claude"
+            settings="$HOME/.claude/settings.json"
+            [ -s "$settings" ] || printf '{}\n' >"$settings"
+            tmp="$(mktemp)"
+            jq --arg cmd "$HOME/.claude/statusline.sh" '
+              .statusLine = {type: "command", command: $cmd}
+            ' "$settings" >"$tmp"
+            mv "$tmp" "$settings"
+
+      files:
+        - path: /home/agent/.claude/statusline.sh
+          mode: "0755"
+          description: Status line script
+          content: |
+            #!/bin/bash
+            input=$(cat)
+            model=$(echo "$input" | jq -r '.model.display_name')
+            used=$(echo "$input" | jq -r '.context_window.used_percentage // 0')
+            used_int=$(printf '%.0f' "$used")
+            bar_width=10
+            filled=$(( used_int * bar_width / 100 ))
+            if [ "$filled" -gt "$bar_width" ]; then filled=$bar_width; fi
+            empty=$(( bar_width - filled ))
+            bar=""
+            for ((i=0; i<filled; i++)); do bar="${bar}#"; done
+            for ((i=0; i<empty; i++)); do bar="${bar}-"; done
+            printf "\033[2m%s [%s] %s%%\033[0m" "$model" "$bar" "$used_int"
+        # @endif
+
+# Host services are NOT `localhost` — that's the sandbox itself. Reach them at
+# `host.docker.internal`, but allow the port under the loopback name:
+#
+# args:
+#   ollamaHost:
+#     default: http://host.docker.internal:11434
+#     env: OLLAMA_HOST
+# ...and under network-policy@1, config.runtime.allow:
+#       - localhost:11434
