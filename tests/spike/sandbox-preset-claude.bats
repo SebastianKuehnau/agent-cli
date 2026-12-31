@@ -41,6 +41,8 @@ setup() {
   source "$AGENT_LIB/naming.sh"
   source "$AGENT_LIB/agents.sh"
   source "$AGENT_LIB/sandbox.sh"
+  source "$AGENT_LIB/jdks.sh"
+  source "$AGENT_LIB/compose.sh"
   source "$AGENT_LIB/scaffold.sh"
 
   TMP="$(make_tmpdir)"
@@ -50,11 +52,13 @@ setup() {
   KIT_DIR="$REPO/.sbx/kit"
   mkdir -p "$KIT_DIR"
 
-  # The *shipped* preset, substituted exactly as scaffold_init would. Copying
-  # rather than downloading keeps the spike about sbx, not about GitHub, and
-  # means a preset edited in this checkout is what gets exercised.
-  SHIPPED="${AGENT_LIB%/lib}/presets/vaadin-claude/spec.yaml"
-  LC_ALL=C sed "s/__PROJECT__/spike-claude-app/g" "$SHIPPED" >"$KIT_DIR/spec.yaml"
+  # The kit `--init vaadin-claude` writes, composed from the template in this
+  # checkout: that keeps the spike about sbx, not about GitHub, and means an
+  # edited template is what gets exercised.
+  compose_parse "$(scaffold_preset_selection vaadin-claude)"
+  compose_render "$AGENT_REPO_ROOT/presets/template/spec.yaml" \
+    "$(jdks_build "$AGENT_REPO_ROOT/presets/java-versions.conf" "$AGENT_SEL_JDK")" \
+    spike-claude-app >"$KIT_DIR/spec.yaml"
 
   SANDBOX="agent-cli-spike-preset-claude"
   sbx rm --force "$SANDBOX" >/dev/null 2>&1 || sbx rm "$SANDBOX" >/dev/null 2>&1 || true
@@ -92,10 +96,11 @@ in_sandbox() {
   assert_success
   [[ "$output" == *'version "25'* ]] || fail "not JDK 25: $output"
 
-  # An empty truststore makes every Maven download fail with
-  # "trustAnchors parameter must be non-empty".
-  run in_sandbox bash -c 'test -s /etc/ssl/certs/java/cacerts'
+  # A truststore without the sbx proxy's certificate makes every Maven
+  # download fail with "PKIX path building failed".
+  run in_sandbox bash -lc '"$JAVA_HOME/bin/keytool" -list -cacerts -storepass changeit 2>/dev/null | grep -c trustedCertEntry'
   assert_success
+  ((output > 100)) || fail "the truststore holds only $output certificates"
 }
 
 @test "the Playwright browser lands in the agent's cache" {
@@ -164,10 +169,9 @@ in_sandbox() {
     fail "a plugin is enabled but not installed: $output"
 }
 
-@test "jq is present in the image the preset relies on" {
-  # The preset installs jq when it is missing; if this passes, that guard is
-  # merely insurance. If it starts failing, the guard is load-bearing and the
-  # apt-get in the preset must stay.
+@test "jq is present in the image the status line relies on" {
+  # Both the install hook and the status line script call it, and nothing in the
+  # kit installs it.
   create_sandbox
 
   run in_sandbox bash -c 'command -v jq'
