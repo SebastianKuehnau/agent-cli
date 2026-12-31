@@ -18,13 +18,12 @@
 #   - the kit-recreate warning ("the session itself cannot be resumed
 #     afterwards") becomes wrong, in the harmless direction.
 #
-# Measured on sbx v0.53.0 (2026-11-13): sbx now *mounts* storage at a kit's
-# volume@1 path — the spec repo's own sbx TCK adapter still said it mounts
-# nothing as of 2026-11-09 — but that storage does not survive `sbx rm`, and the
-# claude agent puts no volume under ~/.claude at all. So nothing task-agent
-# relies on has changed yet. The tests that would catch the retention part of
-# spec#209 are written to fail the day it ships, which is the signal to reopen
-# #45 — not to adjust the assertions.
+# Since sbx v0.57.0 (measured 2026-12-31) storage a kit declares does survive
+# `sbx rm`; up to v0.53.0 it did not. The claude agent still puts no volume under
+# ~/.claude, and neither does any kit `--init` writes, so for those `--done` is a
+# clean teardown as before. A volume a user adds to their own kit is kept on
+# purpose: that is what a volume is for. The tests on ~/.claude are the ones that
+# matter to task-agent; if one fails, reopen #45 rather than adjust it.
 #
 # The third section answers the other open question from the same spec update:
 # which of a task sandbox's two workspaces (the worktree, then the main
@@ -34,9 +33,6 @@
 # Skipped automatically when sbx is unavailable. Run explicitly with:
 #
 #   bats tests/spike/sandbox-volume.bats
-#
-# Caveat: if a test here finds retained storage, it cannot clean it up — there
-# is no known sbx command for that yet, which is part of what #45 asks.
 
 bats_require_minimum_version 1.5.0
 
@@ -65,10 +61,21 @@ setup() {
 
   SANDBOX="agent-cli-spike-volume"
   spike_rm
+  spike_rm_volumes
 }
 
 teardown() {
   spike_rm
+  spike_rm_volumes
+}
+
+# spike_rm_volumes — delete what the kit's volume kept, or the next run would
+# find it. Only after the sandbox is gone, which is what sbx requires.
+spike_rm_volumes() {
+  local volume
+  for volume in $(sbx volume ls -q --sandbox "$SANDBOX" 2>/dev/null); do
+    sbx volume rm --force "$volume" >/dev/null 2>&1 || true
+  done
 }
 
 spike_rm() {
@@ -176,20 +183,22 @@ EOF
   assert_equal "$output" "$VOLUME_PATH"
 }
 
-@test "a file at a kit's volume@1 path does not survive sbx rm and create" {
-  # The retention docker/sandbox-kit-spec#209 requires. Not implemented in
-  # v0.53.0. When this fails, do the follow-up in issue #45: decide whether
-  # --done must remove retained storage, and with which sbx command.
+@test "a file at a kit's volume@1 path survives sbx rm, until sbx volume rm" {
+  # What docker/sandbox-kit-spec#209 asks for. The README tells users how to
+  # delete such storage; this checks that the command it names does so.
   write_kit "$(volume_capability)"
   sbx create --kit "$KIT_DIR" --name "$SANDBOX" shell "$REPO"
-
-  in_sandbox sh -c "test ! -e '$VOLUME_PATH/marker'" || fail "a fresh sandbox already had $VOLUME_PATH/marker — storage from an earlier run was reattached"
-
-  in_sandbox sh -c "mkdir -p '$VOLUME_PATH' && echo kept > '$VOLUME_PATH/marker'"
+  in_sandbox sh -c "echo kept > '$VOLUME_PATH/marker'"
 
   recreate shell "$REPO"
+  run in_sandbox cat "$VOLUME_PATH/marker"
+  assert_success
+  assert_equal "$output" "kept"
 
-  in_sandbox sh -c "test ! -e '$VOLUME_PATH/marker'" || fail "$VOLUME_PATH/marker survived sbx rm: sbx now retains volume@1 storage (issue #45)"
+  spike_rm
+  sbx volume rm --force $(sbx volume ls -q --sandbox "$SANDBOX")
+  sbx create --kit "$KIT_DIR" --name "$SANDBOX" shell "$REPO"
+  in_sandbox sh -c "test ! -e '$VOLUME_PATH/marker'" || fail "the volume was not deleted"
 }
 
 # --- which workspace WORKSPACE_DIR names ---------------------------------------
