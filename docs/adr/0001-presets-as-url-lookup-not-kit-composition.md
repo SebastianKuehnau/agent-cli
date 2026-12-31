@@ -1,6 +1,7 @@
 # 0001 — Presets are a URL lookup, not kit composition
 
-- **Status:** accepted
+- **Status:** accepted; "a preset is one file" is superseded by
+  [ADR 0007](0007-the-kit-is-composed-at-init.md)
 - **Date:** 2026-08-21
 - **Measured against:** Docker Sandboxes `sbx` v0.39.0 (`def8cb0523a77e757bdd6ef52b459fe374f3783e`)
 
