@@ -217,7 +217,8 @@ scaffold_download() {
 #
 #   TASK_AGENT_KIT_URL set   that spec, whatever else was given
 #   an argument              the preset or selection it names
-#   nothing                  the generic preset
+#   nothing, at a terminal   whatever the user picks in the wizard
+#   nothing, otherwise       the generic preset
 #
 # Everything happens in a temporary directory, and the project is only touched
 # by the last step. A failed download, an argument error or a cancelled wizard
@@ -257,12 +258,23 @@ scaffold_init() {
     return
   fi
 
-  scaffold_select "$argument"
+  # Checked before downloading, so that a typo fails at once and offline.
+  local ask=0
+  if [[ -z "$argument" ]] && wizard_possible; then
+    ask=1
+  else
+    scaffold_select "$argument"
+  fi
 
   local base="${TASK_AGENT_PRESET_BASE_URL%/}/presets"
   info "Downloading the kit template from $base"
   scaffold_download "$base/java-versions.conf" "$tmp/java-versions.conf" "Java version catalogue"
   scaffold_download "$base/template/spec.yaml" "$tmp/template.yaml" "kit template"
+
+  if ((ask)) && ! wizard_run "$tmp/java-versions.conf"; then
+    info "Cancelled. Nothing was created."
+    exit 1
+  fi
 
   local ids build
   ids="$(jdks_ids "$tmp/java-versions.conf")" || exit 1

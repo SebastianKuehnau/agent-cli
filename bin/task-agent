@@ -37,6 +37,7 @@ source "$AGENT_LIB_DIR/sandbox.sh"
 source "$AGENT_LIB_DIR/agents.sh"
 source "$AGENT_LIB_DIR/jdks.sh"
 source "$AGENT_LIB_DIR/compose.sh"
+source "$AGENT_LIB_DIR/wizard.sh"
 source "$AGENT_LIB_DIR/scaffold.sh"
 source "$AGENT_LIB_DIR/kit.sh"
 source "$AGENT_LIB_DIR/transcripts.sh"
@@ -63,6 +64,8 @@ Usage:
 Commands:
   --init        Create the project's Docker Sandbox Kit, .sbx/kit/spec.yaml.
                 An existing kit is never overwritten; it is yours to edit.
+                Without an argument it asks which agent, JDK and tools you
+                want, or takes the generic preset if there is no terminal.
                 <preset> is one of:
                   generic         JDK 25, Maven/GitHub network access.
                   vaadin          JetBrains Runtime 25, the Vaadin skills and

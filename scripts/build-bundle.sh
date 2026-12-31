@@ -28,6 +28,7 @@ cat \
   "$ROOT/lib/agents.sh" \
   "$ROOT/lib/jdks.sh" \
   "$ROOT/lib/compose.sh" \
+  "$ROOT/lib/wizard.sh" \
   "$ROOT/lib/scaffold.sh" \
   "$ROOT/lib/kit.sh" \
   "$ROOT/lib/transcripts.sh" \
