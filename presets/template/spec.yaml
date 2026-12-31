@@ -241,7 +241,13 @@ capabilities:
             url="https://api.adoptium.net/v3/binary/latest/__JDK_MAJOR__/ga/linux/${arch}/jdk/hotspot/normal/eclipse"
             # @endif
             jdk=/usr/lib/jvm/__JDK__
-            curl -fsSL --retry 3 -o /tmp/jdk.tgz "$url" || { echo "Could not download __JDK__ from $url" >&2; exit 1; }
+            download() {
+              curl -fsSL --retry 3 -o "$2" "$1" && return
+              echo "Could not download __JDK__ from $1" >&2
+              echo "If the error above is a 401 from github.com, the stored sbx github secret is invalid." >&2
+              exit 1
+            }
+            download "$url" /tmp/jdk.tgz
             rm -rf "$jdk"
             mkdir -p "$jdk"
             tar -xzf /tmp/jdk.tgz -C "$jdk" --strip-components=1
@@ -249,7 +255,7 @@ capabilities:
             [ -x "$jdk/bin/javac" ] || { echo "$url is not a JDK" >&2; exit 1; }
             # @if jbr
             mkdir -p "$jdk/lib/hotswap"
-            curl -fsSL --retry 3 -o "$jdk/lib/hotswap/hotswap-agent.jar" https://github.com/HotswapProjects/HotswapAgent/releases/download/RELEASE-2.0.5/hotswap-agent-2.0.5.jar
+            download https://github.com/HotswapProjects/HotswapAgent/releases/download/RELEASE-2.0.5/hotswap-agent-2.0.5.jar "$jdk/lib/hotswap/hotswap-agent.jar"
             # @endif
             # Java 8 keeps its truststore under jre/.
             security="$jdk/lib/security"
