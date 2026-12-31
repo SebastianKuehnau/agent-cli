@@ -193,6 +193,17 @@ make_fake_sbx() {
   cat >"$dir/bin/sbx" <<'FAKE'
 #!/usr/bin/env bash
 log="${FAKE_SBX_DIR}/calls.log"
+
+# The check whether a sandbox belongs to this checkout precedes every use of an
+# existing one. It is logged on its own, so that the call sequences in calls.log
+# stay about what is done to the sandbox. "mine" unless the test wrote another
+# answer to $FAKE_SBX_DIR/owner.
+if [[ "$1" == "exec" && "$*" == *task-agent:foreign* ]]; then
+  printf '%s %s\n' "$2" "${@: -1}" >>"${FAKE_SBX_DIR}/owner.log"
+  cat "${FAKE_SBX_DIR}/owner" 2>/dev/null || echo task-agent:mine
+  exit 0
+fi
+
 {
   printf '=== call\n'
   for a in "$@"; do printf 'arg:%s\n' "$a"; done

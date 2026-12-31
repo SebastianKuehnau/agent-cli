@@ -268,6 +268,10 @@ Two things work for Claude Code only: transcripts are rescued before a sandbox i
 sessions of the other agents are lost with their sandbox**, and only `.claude/` is carried into a
 worktree — commit `.codex/` and the like if a task should see it.
 
+**Everybody on the project needs a `task-agent` that knows about agents**, i.e. newer than v0.10.0. An
+older one ignores the line and starts Claude Code with a kit made for another agent, whose plugin steps
+then fail while the sandbox is built. Update with `task-agent --update` or `git pull`.
+
 **Gemini CLI** is not available: sbx retired it in v0.53.0, and its last published kit cannot be combined
 with a v3 project kit. Antigravity is Google's successor and uses the same credentials.
 
@@ -569,6 +573,11 @@ For a repository at `~/projects/my-app` and branch `feature/new-crud`:
 The trailing hash is derived from the raw branch name, so `feature/foo` and `feature-foo` never
 collide.
 
+`my-app` is the directory's name, not its path. Two checkouts of the same name in different places
+therefore get the same sandbox names. `task-agent` notices and refuses to open, rebuild or remove a
+sandbox of the other checkout. To use both, rename one of the directories; if it has worktrees, run
+`git worktree repair` in it afterwards.
+
 There is no state file. What exists is rediscovered from `git worktree list` and `sbx ls`, so you can
 inspect and clean up with plain `git` and `sbx` commands. The one thing written down — which Sandbox
 Kit a sandbox last got, under `.git/agent-cli/kit/` — is a cache that nothing depends on being there.
@@ -717,6 +726,17 @@ TASK_AGENT_RESCUE_TRANSCRIPTS=no task-agent --done feature/new-crud
 
 One limit worth knowing: this only covers teardowns `task-agent` performs. Removing a sandbox yourself
 with `sbx rm`, `sbx prune` or `sbx reset` takes its transcripts with it.
+
+#### Volumes in your own kit
+
+The kits `--init` writes keep nothing outside the sandbox. If you add storage with
+`com.docker.sandbox/volume@1`, sbx keeps it when the sandbox is removed, and gives it back to the next
+sandbox of that name — the same branch, or the workbench. `--done` does not delete it. To do so:
+
+```bash
+sbx volume ls --sandbox <sandbox-name>
+sbx volume rm $(sbx volume ls -q --sandbox <sandbox-name>)
+```
 
 ### Updating task-agent
 

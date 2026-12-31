@@ -174,6 +174,22 @@ survives, and `sandbox_list_names` returns that status rather than dying on it �
 through a command substitution, where a `die` would only kill the subshell. `sandbox_die_unreachable`
 is the one wording both paths use.
 
+**A sandbox is asked whose it is before it is used.** Sandbox names contain the project's directory
+name, not its path, so `~/a/app` and `~/b/app` derive the same ones. Without a check, `--here` in one
+opens the agent on the other's files and `--done` in one deletes the other's sandbox.
+`sandbox_is_foreign` runs `test -e <main repo>/.git` inside the sandbox: every sandbox task-agent creates
+mounts that path, and only that checkout's sandboxes do. Four things about it:
+
+- **The names stay as they are.** Hashing the path into them would lose every existing sandbox.
+- **Only a clear "foreign" counts.** The answer is a word on stdout, not an exit status. A sandbox that
+  cannot answer is reported and treated as ours, because a broken sandbox must stay removable.
+- **A start is refused before a branch or worktree is created**, and `TASK_AGENT_KIT_RECREATE=yes` does
+  not get past it. `--done <branch>` skips the sandbox and still removes its own worktree.
+- **`--list` does not check.** It would have to start every sandbox, so it can show another checkout's.
+
+`tests/spike/sandbox-attach.bats` checks it against a real sandbox. The fake `sbx` logs it to `owner.log`
+rather than `calls.log`.
+
 ## Dependencies
 
 Runtime: `bash`, `git`, `curl`, `sbx`. Nothing else — no `jq`, no Node, no `docker` CLI, no `gh`.
@@ -412,11 +428,12 @@ Four rules hold this together:
    reuse inheriting "files, Docker images, or agent session history" from a deleted sandbox; on older
    versions the same transcript could be rescued again, which costs a re-copy and nothing else. A
    size-or-mtime comparison would also rest on `sbx cp` preserving mtime, which `sbx cp --help` does
-   not promise. The kit spec has since made `volume@1` block storage outlive `sbx rm` and reattach
-   under the same name (docker/sandbox-kit-spec#209, issue #45). That would break this rule — and
-   `--done`'s clean teardown — the day a volume covers `~/.claude`. Measured on sbx v0.53.0: sbx
-   mounts a kit's `volume@1` path but does not yet retain it across `sbx rm`, and the claude agent
-   puts no volume under `~/.claude`. `tests/spike/sandbox-volume.bats` fails when either changes.
+   not promise. Storage a kit declares with `volume@1` does outlive `sbx rm` and is reattached under the
+   same name (docker/sandbox-kit-spec#209, issue #45; measured 2026-12-31). That would break this rule —
+   and `--done`'s clean teardown — the day a volume covers `~/.claude`. None does: neither the claude
+   agent nor the kit template declares one, and `tests/spike/sandbox-volume.bats` fails when the agent
+   starts to. A volume in a user's own kit is kept on purpose; `--done` does not delete it, and the
+   README names the command that does. Do not add a volume to the template without revisiting this.
 4. **An invalid `TASK_AGENT_RESCUE_TRANSCRIPTS` fails, and fails early.** It is validated at the top of
    `session_start` and `session_done`, before anything is created or removed, so a typo costs a re-run
    rather than a half-torn-down task. Values are `yes` (the default) and `no`, matching
@@ -492,11 +509,10 @@ container files kept. But the new kit's install steps then run on top of the kep
 *every* add — an unchanged step runs again, a removed step's effects stay — so the sandbox depends on
 its kit history rather than on the current kit, and every install step in every kit would have to be
 idempotent. task-agent cannot guarantee that for users' kits, so it keeps remove-then-create.
-`tests/spike/sandbox-kit.bats` keeps characterising `sbx kit add` (and so fails on v0.42.1), so a later
-change is visible; reopen #37 rather than switching on the strength of a passing spike. On v0.51.0
-(v3 kits) re-adding an *unchanged* kit still succeeds, but adding a *changed* one asks for
-confirmation on a terminal and has no flag to skip it (`error: stdin is not a terminal`), so the six
-spikes that add a changed kit fail there (unchanged on v0.53.0) — one more reason, not a reason to switch.
+Since v0.51.0 adding a *changed* kit can also ask for confirmation on a terminal, with no flag to skip
+it, and on v0.57.0 the command is **deprecated**: "In the future, you will only be able to add kits when
+creating sandboxes". That settles #37. The six spikes that added a changed kit were removed; the two left
+in `tests/spike/sandbox-kit.bats` hold the reason above and can go with the command.
 
 **A v2 project kit (issue #43).** On sbx v0.51.0 a recreate from a v2 kit would succeed at
 `sbx rm` and then fail at `sbx create`, leaving nothing. `scaffold_kit_is_legacy` recognises an

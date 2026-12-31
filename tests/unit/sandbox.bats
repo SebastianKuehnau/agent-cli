@@ -292,3 +292,29 @@ setup() {
   sandbox_build_attach_argv n
   assert_argv sbx run docker.io/sbx/antigravity:latest --name n
 }
+
+# --- whose sandbox is it ----------------------------------------------------
+
+@test "the owner check passes the path as an argument, never inside the script" {
+  sandbox_build_owner_argv n "/a b/it's/.git"
+  assert_argv sbx exec n sh -c "$AGENT_SANDBOX_OWNER_SCRIPT" sh "/a b/it's/.git"
+}
+
+@test "the owner script says mine for a path that exists and foreign otherwise" {
+  mkdir -p "$TMP/a b/.git"
+  assert_equal "$(sh -c "$AGENT_SANDBOX_OWNER_SCRIPT" sh "$TMP/a b/.git")" "task-agent:mine"
+  assert_equal "$(sh -c "$AGENT_SANDBOX_OWNER_SCRIPT" sh "$TMP/other/.git")" "task-agent:foreign"
+}
+
+@test "only a clear answer makes a sandbox foreign" {
+  printf 'task-agent:foreign\r\n' >"$FAKE_SBX_DIR/owner"
+  run sandbox_is_foreign n /r/.git
+  assert_success
+  printf 'Starting sandbox\ntask-agent:mine\n' >"$FAKE_SBX_DIR/owner"
+  run sandbox_is_foreign n /r/.git
+  assert_failure
+  printf 'something else\n' >"$FAKE_SBX_DIR/owner"
+  run sandbox_is_foreign n /r/.git
+  assert_failure
+  assert_output_contains "Could not check"
+}

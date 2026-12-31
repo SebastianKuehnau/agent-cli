@@ -360,6 +360,38 @@ kit_for_agent() {
   [[ "$stderr" == *"names another agent"* ]] || fail "unexpected stderr: $stderr"
 }
 
+# --- a sandbox of another checkout with the same directory name --------------
+
+@test "a sandbox of another checkout is refused before anything is created" {
+  fake_sbx_add_sandbox "$(expected_sandbox feature/new-crud)"
+  echo task-agent:foreign >"$FAKE_SBX_DIR/owner"
+  task feature/new-crud
+  assert_failure
+  [[ "$stderr" == *"belongs to another checkout"* ]] || fail "unexpected stderr: $stderr"
+  run git -C "$REPO" show-ref --verify --quiet refs/heads/feature/new-crud
+  assert_failure
+  [[ ! -d "$(expected_worktree feature/new-crud)" ]] || fail "a worktree was created"
+  assert_equal "$(fake_sbx_subcommand_call_count run)" "0"
+}
+
+@test "the check asks for this repository's git metadata" {
+  task feature/new-crud
+  [[ ! -e "$FAKE_SBX_DIR/owner.log" ]] || fail "a new sandbox was checked"
+  task feature/new-crud
+  assert_success
+  assert_equal "$(cat "$FAKE_SBX_DIR/owner.log")" \
+    "$(expected_sandbox feature/new-crud) $REPO/.git"
+}
+
+@test "TASK_AGENT_KIT_RECREATE=yes does not rebuild another checkout's sandbox" {
+  task feature/new-crud
+  change_kit
+  echo task-agent:foreign >"$FAKE_SBX_DIR/owner"
+  TASK_AGENT_KIT_RECREATE=yes task feature/new-crud
+  assert_failure
+  assert_equal "$(fake_sbx_subcommand_call_count rm)" "0"
+}
+
 # --- a schema v2 kit (issue #43) ---------------------------------------------
 #
 # sbx v0.51.0 composes the claude agent only with v3 kits. A v2 project kit must
@@ -751,7 +783,8 @@ arg:run"
     fail "unexpected stderr: $stderr"
 
   assert_file_not_exists "$TMP/my-app-worktrees"
-  assert_equal "$(fake_sbx_call_count)" "0"
+  assert_equal "$(fake_sbx_subcommand_call_count create)" "0"
+  assert_equal "$(fake_sbx_subcommand_call_count run)" "0"
 }
 
 @test "a sandbox creation failure is reported and not silently ignored" {
