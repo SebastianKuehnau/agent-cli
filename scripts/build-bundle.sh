@@ -25,6 +25,7 @@ cat \
   "$ROOT/lib/git.sh" \
   "$ROOT/lib/worktree.sh" \
   "$ROOT/lib/sandbox.sh" \
+  "$ROOT/lib/jdks.sh" \
   "$ROOT/lib/scaffold.sh" \
   "$ROOT/lib/kit.sh" \
   "$ROOT/lib/transcripts.sh" \
