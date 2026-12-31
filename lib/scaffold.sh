@@ -55,6 +55,36 @@ scaffold_require_kit() {
       "This asks which agent, JDK and tools the sandbox should have."
 }
 
+# scaffold_kit_agent <main-repo-root>
+#
+# Print the name of the agent the project's kit is for, from its line
+#
+#   # task-agent: agent=codex
+#
+# A comment, because the kit schema is strict and has no field for it, and in
+# spec.yaml rather than in a file of its own, because the plugin steps in there
+# belong to that agent. This is project configuration, not session state: it is
+# written by the project and says nothing about what exists. The kit digest
+# covers it, so a changed agent is offered as a rebuild like any kit change.
+#
+# A kit without the line is for Claude: every kit written before there was a
+# choice, and most written by hand. An unknown name dies; starting Claude
+# instead would hide the typo.
+scaffold_kit_agent() {
+  local line name
+  line="$(grep -m 1 -E '^#[[:space:]]*task-agent:[[:space:]]*agent[[:space:]]*=' \
+    "$(scaffold_kit_spec "$1")")" || {
+    printf '%s' "$AGENT_DEFAULT_NAME"
+    return 0
+  }
+  name="${line#*=}"
+  name="${name//[[:space:]]/}"
+  agents_is_known "$name" ||
+    die "$AGENT_KIT_RELATIVE_SPEC names an unknown agent: '$name'" \
+      "Use one of: $AGENT_NAMES"
+  printf '%s' "$name"
+}
+
 # scaffold_kit_is_legacy <main-repo-root>
 #
 # 0 when the project kit is a schema v1/v2 kit, which sbx v0.51.0 and later

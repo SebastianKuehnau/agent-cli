@@ -359,3 +359,11 @@ expected_worktree() {
   assert_success
   assert_equal "$(grep -c -F "$(workbench)" <<<"$output")" "1"
 }
+
+@test "--here starts the agent the kit names" {
+  printf '# syntax=docker/sandbox-kit:3\n# task-agent: agent=copilot\nschemaVersion: "3"\nkind: mixin\n' \
+    >"$REPO/.sbx/kit/spec.yaml"
+  task --here
+  assert_success
+  assert_equal "$(grep -cx 'arg:copilot' "$FAKE_SBX_DIR/calls.log")" "2"
+}

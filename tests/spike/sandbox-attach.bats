@@ -36,6 +36,7 @@ setup() {
 
   source "$AGENT_LIB/logging.sh"
   source "$AGENT_LIB/naming.sh"
+  source "$AGENT_LIB/agents.sh"
   source "$AGENT_LIB/sandbox.sh"
 
   TMP="$(make_tmpdir)"

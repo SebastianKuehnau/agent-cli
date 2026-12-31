@@ -306,6 +306,60 @@ arg:run"
   [[ "$stderr" == *"not affected"* ]] || fail "worktree safety not stated: $stderr"
 }
 
+# --- the agent the kit is for -------------------------------------------------
+
+# kit_for_agent <name> — the kit --init writes, reduced to what matters here.
+kit_for_agent() {
+  printf '# syntax=docker/sandbox-kit:3\n# task-agent: agent=%s\nschemaVersion: "3"\nkind: mixin\n' \
+    "$1" >"$REPO/.sbx/kit/spec.yaml"
+}
+
+@test "the sandbox runs the agent the kit names, on create and on attach" {
+  kit_for_agent codex
+  task feature/new-crud
+  assert_success
+  # Once for `sbx create`, once for `sbx run`.
+  assert_equal "$(grep -cx 'arg:codex' "$FAKE_SBX_DIR/calls.log")" "2"
+  ! grep -qx 'arg:claude' "$FAKE_SBX_DIR/calls.log" || fail "Claude was started"
+}
+
+@test "a kit that names no agent is for Claude" {
+  task feature/new-crud
+  assert_success
+  assert_equal "$(grep -cx 'arg:claude' "$FAKE_SBX_DIR/calls.log")" "2"
+}
+
+@test "an unknown agent fails before anything is created" {
+  kit_for_agent gemini
+  task feature/new-crud
+  assert_failure
+  [[ "$stderr" == *"unknown agent: 'gemini'"* && "$stderr" == *"antigravity"* ]] ||
+    fail "unexpected stderr: $stderr"
+  run git -C "$REPO" show-ref --verify --quiet refs/heads/feature/new-crud
+  assert_failure
+  assert_equal "$(fake_sbx_subcommand_call_count create)" "0"
+}
+
+@test "changing the agent is a kit change, and rebuilds with the new one" {
+  kit_for_agent claude
+  task feature/new-crud
+  assert_success
+  kit_for_agent codex
+  export TASK_AGENT_KIT_RECREATE=yes
+  task feature/new-crud
+  assert_success
+  assert_equal "$(fake_sbx_subcommand_call_count rm)" "1"
+  assert_equal "$(grep -cx 'arg:codex' "$FAKE_SBX_DIR/calls.log")" "2"
+}
+
+@test "keeping a sandbox after a kit change says what that means for a new agent" {
+  kit_for_agent claude
+  task feature/new-crud
+  kit_for_agent codex
+  task feature/new-crud
+  [[ "$stderr" == *"names another agent"* ]] || fail "unexpected stderr: $stderr"
+}
+
 # --- a schema v2 kit (issue #43) ---------------------------------------------
 #
 # sbx v0.51.0 composes the claude agent only with v3 kits. A v2 project kit must

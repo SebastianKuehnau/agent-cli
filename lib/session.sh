@@ -22,6 +22,16 @@ AGENT_SESSION_SH_LOADED=1
 # means recreating the sandbox, so this is deliberately not silent by default.
 : "${TASK_AGENT_KIT_RECREATE:=ask}"
 
+# session_use_kit_agent <main-root>
+#
+# Start the agent the project's kit is for. Called before anything is created,
+# so an unknown agent costs a re-run rather than a half-built task.
+session_use_kit_agent() {
+  local agent
+  agent="$(scaffold_kit_agent "$1")" || exit 1
+  sandbox_use_agent "$agent"
+}
+
 # session_start <branch> <base>
 session_start() {
   local branch="$1" base="$2"
@@ -43,6 +53,7 @@ session_start() {
 
   # Fail before creating anything if the project has not been initialised.
   scaffold_require_kit "$main_root"
+  session_use_kit_agent "$main_root"
 
   # The main checkout is never a task's worktree (issue #36). Git reports it
   # alongside the linked worktrees, so without this a task for the branch
@@ -203,8 +214,9 @@ session_kit_should_recreate() {
   warning "The Sandbox Kit changed since sandbox '$sandbox' was created."
   warning "Applying it recreates that sandbox from scratch, so anything that exists"
   warning "only inside the container is lost."
-  warning "The agent's transcripts are copied to the host first, so they still"
+  warning "Claude Code's transcripts are copied to the host first, so they still"
   warning "reach /insights, but the session itself cannot be resumed afterwards."
+  warning "Sessions of any other agent are lost."
   warning "The checkout on the host, its files and its commits are not affected."
 
   if [[ ! -t 0 ]]; then
@@ -230,6 +242,8 @@ session_kit_kept() {
   warning "$2 Sandbox '$1' keeps the kit it was created with."
   warning "To apply the current kit later, rebuild the sandbox:"
   warning "  $3   # then start it again"
+  warning "If the kit now names another agent, sbx refuses to start this sandbox"
+  warning "until you do."
 }
 
 # session_done <branch> [force]
@@ -380,6 +394,7 @@ session_workbench_start() {
 
   transcripts_validate_mode
   scaffold_require_kit "$main_root"
+  session_use_kit_agent "$main_root"
 
   local sandbox
   sandbox="$(naming_workbench_name "$(naming_project_id "$main_root")")"

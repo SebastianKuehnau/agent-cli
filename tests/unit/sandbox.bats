@@ -11,6 +11,7 @@ setup() {
   load '../helpers/common'
   source "$AGENT_LIB/logging.sh"
   source "$AGENT_LIB/naming.sh"
+  source "$AGENT_LIB/agents.sh"
   source "$AGENT_LIB/sandbox.sh"
 
   TMP="$(make_tmpdir)"
@@ -272,4 +273,22 @@ setup() {
   assert_failure
   [[ "$stderr" == *"Failed to remove the sandbox 'agent-x-123456'"* ]] ||
     fail "unexpected stderr: $stderr"
+}
+
+# --- the agent --------------------------------------------------------------
+
+@test "the selected agent is named on create and on attach" {
+  sandbox_use_agent codex
+  sandbox_build_create_argv n /kit /a
+  assert_argv sbx create --kit /kit --name n codex /a
+  sandbox_build_attach_argv n
+  assert_argv sbx run codex --name n
+}
+
+@test "antigravity is named by its published kit, since sbx has no short name for it" {
+  sandbox_use_agent antigravity
+  sandbox_build_create_argv n /kit /a
+  assert_argv sbx create --kit /kit --name n docker.io/sbx/antigravity:latest /a
+  sandbox_build_attach_argv n
+  assert_argv sbx run docker.io/sbx/antigravity:latest --name n
 }

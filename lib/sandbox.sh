@@ -14,11 +14,17 @@ if [[ -n "${AGENT_SANDBOX_SH_LOADED:-}" ]]; then
 fi
 AGENT_SANDBOX_SH_LOADED=1
 
-# The agent sbx runs inside the sandbox. Phase 1 supports Claude only.
-readonly AGENT_SBX_AGENT="claude"
+# The agent sbx runs inside the sandbox, as sbx names it. Set from the project
+# kit by sandbox_use_agent; Claude until then, and for every kit that names none.
+AGENT_SBX_AGENT="claude"
 
 # Populated by the sandbox_build_*_argv functions.
 declare -a AGENT_SBX_ARGV=()
+
+# sandbox_use_agent <name> — select the agent for the argv functions below.
+sandbox_use_agent() {
+  AGENT_SBX_AGENT="$(agents_sbx_ref "$1")"
+}
 
 # sandbox_require_cli
 sandbox_require_cli() {
