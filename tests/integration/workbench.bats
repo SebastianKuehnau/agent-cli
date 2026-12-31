@@ -359,3 +359,24 @@ expected_worktree() {
   assert_success
   assert_equal "$(grep -c -F "$(workbench)" <<<"$output")" "1"
 }
+
+@test "--here starts the agent the kit names" {
+  printf '# syntax=docker/sandbox-kit:3\n# task-agent: agent=copilot\nschemaVersion: "3"\nkind: mixin\n' \
+    >"$REPO/.sbx/kit/spec.yaml"
+  task --here
+  assert_success
+  assert_equal "$(grep -cx 'arg:copilot' "$FAKE_SBX_DIR/calls.log")" "2"
+}
+
+@test "--here and --done --here leave another checkout's workbench alone" {
+  task --here
+  assert_success
+  echo task-agent:foreign >"$FAKE_SBX_DIR/owner"
+  task --here
+  assert_failure
+  [[ "$stderr" == *"belongs to another checkout"* ]] || fail "unexpected stderr: $stderr"
+  assert_equal "$(fake_sbx_subcommand_call_count run)" "1"
+  task --done --here
+  assert_failure
+  assert_equal "$(fake_sbx_subcommand_call_count rm)" "0"
+}

@@ -18,9 +18,10 @@ Issue #18 added the transcript rescue. It adds no flag and no argument: it is a 
 teardown paths that already existed. A standalone `--rescue` was considered and deliberately left out
 — see "Scope discipline".
 
-`--init` gained an optional **preset** argument by a further explicit decision — see "How presets
-work" below. That decision covers the preset argument and nothing else: it is not licence to start
-forwarding `sbx` options. `task-agent` passes none, deliberately
+`--init` gained an optional **preset** argument by a further explicit decision, and later a wizard, a
+free selection of JDK and parts, and a choice of agent — see "How `--init` composes a kit" below. Those
+decisions cover what `--init` writes and nothing else: they are not licence to start forwarding `sbx`
+options. `task-agent` passes none, deliberately
 (`docs/adr/0002-ports-and-env-stay-outside-task-agent.md`).
 
 The command was renamed from `agent-task` to `task-agent` in v0.2.0 (issue #8). The rename covers the
@@ -34,7 +35,7 @@ rename are still found afterwards. Do not "finish" the rename into those.
 
 `agent-cli` is an orchestrator CLI for isolated AI agent development. The model is
 **branch → worktree → sandbox → agent**: each task gets its own git branch, its own linked git
-worktree, and its own Docker Sandbox running Claude Code.
+worktree, and its own Docker Sandbox running the agent the project kit names (Claude Code by default).
 
 Two analysis documents in `docs/` explain where the design comes from:
 
@@ -52,8 +53,12 @@ lib/naming.sh        pure naming functions: slug, short hash, worktree/sandbox/p
 lib/git.sh           repo checks, main-root resolution, branch validation/detection/creation
 lib/worktree.sh      worktree path derivation, registered-worktree lookup, create-or-reuse/remove
 lib/sandbox.sh       sbx presence, existence check, argv construction, execution
-lib/scaffold.sh      `--init`, the preset table and the kit digest: create .sbx/kit, download
-                     spec.yaml atomically, substitute the __PROJECT__ placeholder
+lib/agents.sh        the agents task-agent can start: names, sbx references, login hints
+lib/jdks.sh          reading the Java catalogue (presets/java-versions.conf)
+lib/compose.sh       selections: parsing `jbr25-vaadin-playwright`, and rendering the kit template
+lib/wizard.sh        the questions `--init` asks at a terminal; it only fills in a selection
+lib/scaffold.sh      `--init`, the preset table and the kit digest: download template and catalogue,
+                     compose spec.yaml and move it into .sbx/kit; also reads the kit's agent
 lib/kit.sh           the applied-Sandbox-Kit cache under .git/agent-cli/kit (a cache, not state)
 lib/transcripts.sh   rescuing the agent's *.jsonl session transcripts out of a sandbox to the
                      host, immediately before the sandbox is destroyed
@@ -64,6 +69,9 @@ lib/projectconfig.sh carrying the project's own .claude/ into a task's worktree,
 lib/session.sh       orchestration of `task-agent <branch>`, `task-agent --done <branch>`, and the
                      workbench's `--here` and `--done --here`
 lib/selfupdate.sh    `--update` only: version probe, then install the latest release in place
+presets/template/spec.yaml   the kit template; published: every installed version downloads it
+presets/java-versions.conf   the Java catalogue; published likewise
+presets/{generic,vaadin,vaadin-claude}/  frozen, for task-agent up to v0.10.1 only — never edit
 scripts/build-bundle.sh  dev-time only: concatenates bin/ + lib/ into the single-file release
                          artifact `.github/workflows/publish.yml` publishes; not runtime code
 tests/               bats suite (see below)
@@ -147,7 +155,8 @@ Five commands, and nothing else: `sbx ls -q`, `sbx create`, `sbx run`, `sbx rm -
 transcript rescue — `sbx exec` and `sbx cp`. Two things about how they are called are easy to undo by
 accident.
 
-**The agent is named on create *and* on attach.** `sbx create … claude <workspaces>` is the documented
+**The agent is named on create *and* on attach** — the one the project kit names, set by
+`sandbox_use_agent` ([ADR 0008](docs/adr/0008-the-project-kit-names-the-agent.md)). `sbx create … claude <workspaces>` is the documented
 mixin form (`sbx create claude --kit ./my-mixin/`), and `sbx run claude --name <sandbox>` is the
 documented re-attach form that *verifies* the sandbox's stored agent — the CLI answers a mismatch with
 `sandbox "<name>" already exists and runs the "shell" agent, not "claude"`. Attaching with
@@ -165,6 +174,22 @@ survives, and `sandbox_list_names` returns that status rather than dying on it �
 through a command substitution, where a `die` would only kill the subshell. `sandbox_die_unreachable`
 is the one wording both paths use.
 
+**A sandbox is asked whose it is before it is used.** Sandbox names contain the project's directory
+name, not its path, so `~/a/app` and `~/b/app` derive the same ones. Without a check, `--here` in one
+opens the agent on the other's files and `--done` in one deletes the other's sandbox.
+`sandbox_is_foreign` runs `test -e <main repo>/.git` inside the sandbox: every sandbox task-agent creates
+mounts that path, and only that checkout's sandboxes do. Four things about it:
+
+- **The names stay as they are.** Hashing the path into them would lose every existing sandbox.
+- **Only a clear "foreign" counts.** The answer is a word on stdout, not an exit status. A sandbox that
+  cannot answer is reported and treated as ours, because a broken sandbox must stay removable.
+- **A start is refused before a branch or worktree is created**, and `TASK_AGENT_KIT_RECREATE=yes` does
+  not get past it. `--done <branch>` skips the sandbox and still removes its own worktree.
+- **`--list` does not check.** It would have to start every sandbox, so it can show another checkout's.
+
+`tests/spike/sandbox-attach.bats` checks it against a real sandbox. The fake `sbx` logs it to `owner.log`
+rather than `calls.log`.
+
 ## Dependencies
 
 Runtime: `bash`, `git`, `curl`, `sbx`. Nothing else — no `jq`, no Node, no `docker` CLI, no `gh`.
@@ -172,7 +197,8 @@ Runtime: `bash`, `git`, `curl`, `sbx`. Nothing else — no `jq`, no Node, no `do
 
 **Minimum `sbx`: v0.51.0** (measured against v0.51.0, issue #43). That release resolves the `claude`
 agent to the published v3 kit `docker.io/sbx/claude` and refuses to compose it with v1/v2 kits, so the
-shipped presets are v3 and do not work on anything older. Earlier floors are subsumed: v0.38.0 fixed a
+kits `--init` writes are v3 and do not work on anything older. (The composed kits were validated on
+v0.57.0.) Earlier floors are subsumed: v0.38.0 fixed a
 destination-escape in `sbx cp`'s copy-out (CVE-2026-17106), v0.42.0 made transcript rule 3 below
 true, and v0.51.0 additionally blocks symlinks in mounted directories from escaping onto host paths —
 all three in the direction `lib/transcripts.sh` copies. There is deliberately no version check in the
@@ -214,6 +240,9 @@ Conventions:
   `tests/unit/logging.bats`), and drive the recreate path with `TASK_AGENT_KIT_RECREATE=yes`.
   Reproducing the hang needs a pty that stays open — `script` closes its master side, so `read` gets
   EOF and the test passes.
+- **Keys for the wizard come through a pipe.** `lib/wizard.sh` never checks for a terminal itself
+  (`wizard_possible` does, and its caller decides), so `tests/unit/wizard.bats` feeds it bytes. The end of
+  input cancels, so such a test cannot hang.
 - **Fixture paths are canonicalised by `make_tmpdir`.** On macOS `mktemp -d` returns `/var/folders/…`,
   which is a symlink to `/private/var/folders/…`, while git reports the physical path. Never build a
   fixture path that bypasses `make_tmpdir`. To reproduce the macOS condition on Linux:
@@ -227,7 +256,8 @@ Conventions:
 
 Phase 1 is intentionally small. `--done` and `--update` were added on top of it by explicit decision
 (issues #3 and #4) — see [`--done`](#how---done-tears-down-a-task) below — `--version` by another
-one (issue #6), `--done --force` by issue #23, `--list` by issue #25, `--here` by issue #34 and `--fork` by issue #36. Still
+one (issue #6), `--done --force` by issue #23, `--list` by issue #25, `--here` by issue #34 and `--fork`
+by issue #36. The `--init` wizard, selections and the choice of agent were one more. Still
 not implemented, and not to be added without a further explicit decision:
 `--submit`, `--sync`, `--status`, `--shell`, `--plan`, `--rebuild`, `--rescue`; pull requests
 and GitHub integration; branch deletion;
@@ -398,11 +428,12 @@ Four rules hold this together:
    reuse inheriting "files, Docker images, or agent session history" from a deleted sandbox; on older
    versions the same transcript could be rescued again, which costs a re-copy and nothing else. A
    size-or-mtime comparison would also rest on `sbx cp` preserving mtime, which `sbx cp --help` does
-   not promise. The kit spec has since made `volume@1` block storage outlive `sbx rm` and reattach
-   under the same name (docker/sandbox-kit-spec#209, issue #45). That would break this rule — and
-   `--done`'s clean teardown — the day a volume covers `~/.claude`. Measured on sbx v0.53.0: sbx
-   mounts a kit's `volume@1` path but does not yet retain it across `sbx rm`, and the claude agent
-   puts no volume under `~/.claude`. `tests/spike/sandbox-volume.bats` fails when either changes.
+   not promise. Storage a kit declares with `volume@1` does outlive `sbx rm` and is reattached under the
+   same name (docker/sandbox-kit-spec#209, issue #45; measured 2026-12-31). That would break this rule —
+   and `--done`'s clean teardown — the day a volume covers `~/.claude`. None does: neither the claude
+   agent nor the kit template declares one, and `tests/spike/sandbox-volume.bats` fails when the agent
+   starts to. A volume in a user's own kit is kept on purpose; `--done` does not delete it, and the
+   README names the command that does. Do not add a volume to the template without revisiting this.
 4. **An invalid `TASK_AGENT_RESCUE_TRANSCRIPTS` fails, and fails early.** It is validated at the top of
    `session_start` and `session_done`, before anything is created or removed, so a typo costs a re-run
    rather than a half-torn-down task. Values are `yes` (the default) and `no`, matching
@@ -478,11 +509,10 @@ container files kept. But the new kit's install steps then run on top of the kep
 *every* add — an unchanged step runs again, a removed step's effects stay — so the sandbox depends on
 its kit history rather than on the current kit, and every install step in every kit would have to be
 idempotent. task-agent cannot guarantee that for users' kits, so it keeps remove-then-create.
-`tests/spike/sandbox-kit.bats` keeps characterising `sbx kit add` (and so fails on v0.42.1), so a later
-change is visible; reopen #37 rather than switching on the strength of a passing spike. On v0.51.0
-(v3 kits) re-adding an *unchanged* kit still succeeds, but adding a *changed* one asks for
-confirmation on a terminal and has no flag to skip it (`error: stdin is not a terminal`), so the six
-spikes that add a changed kit fail there (unchanged on v0.53.0) — one more reason, not a reason to switch.
+Since v0.51.0 adding a *changed* kit can also ask for confirmation on a terminal, with no flag to skip
+it, and on v0.57.0 the command is **deprecated**: "In the future, you will only be able to add kits when
+creating sandboxes". That settles #37. The six spikes that added a changed kit were removed; the two left
+in `tests/spike/sandbox-kit.bats` hold the reason above and can go with the command.
 
 **A v2 project kit (issue #43).** On sbx v0.51.0 a recreate from a v2 kit would succeed at
 `sbx rm` and then fail at `sbx create`, leaving nothing. `scaffold_kit_is_legacy` recognises an
@@ -528,47 +558,48 @@ sandbox of the same name already has that kit.
 itself when sbx is unavailable. A green `tests/run-tests.sh` therefore says nothing about whether
 Docker Sandboxes still behaves as described above.
 
-## How presets work
+## How `--init` composes a kit
 
-`--init [PRESET]` decides what the project kit starts out containing. A preset is a **name that
-resolves to a URL** — the table is `scaffold_preset_url` in `lib/scaffold.sh` — and `--init` downloads
-that one file, exactly as it always did. `TASK_AGENT_KIT_URL` still wins over any preset, and warns
-when it silently overrides an explicitly named one.
+`--init` turns a **selection** (agent, JDK, parts) into one `spec.yaml`, composed from
+`presets/template/spec.yaml` and `presets/java-versions.conf`. Both are downloaded from this repository's
+default branch, so a new JDK needs a pull request and no release. Why it is built this way is in
+[ADR 0007](docs/adr/0007-the-kit-is-composed-at-init.md).
 
-Three things about this are load-bearing.
+The selection comes from the wizard, from an argument, or from a preset name, which `lib/scaffold.sh`
+resolves to a selection (`scaffold_preset_selection`). `TASK_AGENT_KIT_URL` wins over all of them and is
+copied, not composed; it warns when it overrides an explicit argument.
 
-**Presets are published from this repository, and every one of them lives at
-`presets/<name>/spec.yaml`.** `TASK_AGENT_PRESET_BASE_URL` defaults to this repo's raw default branch,
-so the authored file and the downloaded file are the same file — there is no copy step and nothing can
-drift. `presets/` is therefore not sample material: editing a file in it changes what `--init` hands
-out, on the next push, for every installed version.
+Seven things about this are load-bearing.
 
-`--init` used to download from a separate repository (`claude-sandboxed`, since renamed to
-`vaadin-claude-sandbox`, now being retired) whose kit was **Vaadin-specific despite being the only,
-default kit**. `generic` is a new file and is genuinely generic; Vaadin is `--init vaadin`. A test
-asserts `presets/generic/spec.yaml` never mentions Vaadin again.
+1. **`presets/` is published, not sample material.** Editing the template or the catalogue changes what
+   `--init` writes, on the next push, for every installed version. When an older renderer would get the
+   new template wrong, raise `# @format` in the template and `AGENT_TEMPLATE_FORMAT` together: installed
+   versions then ask for `--update` instead of writing a broken kit.
+2. **The three old preset files are frozen.** task-agent up to v0.10.1 downloads them as they are. A test
+   holds their checksums.
+3. **The wizard can do nothing an argument cannot.** It fills in `AGENT_SEL_*` and touches no file, and
+   `--init` prints the equivalent command afterwards. Keep new questions that way.
+4. **An existing kit stops `--init` before the first question, and nothing is created on a cancel or a
+   failure.** Everything happens in a temporary directory; the project is touched last.
+5. **No terminal means `generic`, with a hint.** Not an error, and never a question.
+6. **HotswapAgent comes with every `jbr`, and only through `HOTSWAP_OPTS`.** Never through
+   `JAVA_TOOL_OPTIONS`: sbx keeps its proxy settings there. `-DautoHotswap=true` is required; without it
+   nothing is swapped, because no debugger is attached.
+7. **A failed JDK download fails the sandbox build.** No `|| true` there: a sandbox with another JDK than
+   the one asked for would be worse than none.
 
-**Kit composition does not exist, so presets do not compose.** The kit schema accepts a `mixins:` field
-and `sbx kit validate` warns that the runtime does not apply it. agent-cli therefore passes exactly one
-`--kit`, and a combined environment is one preset containing everything rather than two composed ones.
-The full reasoning, including why layering would have broken the single-tree kit digest, is in
-`docs/adr/0001-presets-as-url-lookup-not-kit-composition.md`. Do not reintroduce `mixins` without
-re-running that validation first.
+**Exactly one `--kit` goes to `sbx`.** Composition by the runtime (`mixins:`, `extends:`, several
+`--kit`) stays rejected, see [ADR 0001](docs/adr/0001-presets-as-url-lookup-not-kit-composition.md).
 
-**The `__PROJECT__` substitution is opt-in and byte-preserving.** `scaffold_init` replaces the sentinel
-only when the downloaded spec actually contains it, so a spec without it is moved into place untouched
-— which is what keeps `--init` a byte-for-byte copy for every spec that does not ask for otherwise. The
-replacement value comes from `naming_project_id`, whose output is `[a-z0-9-]` only; that is what makes a
-plain `sed "s///"` safe here with no quoting. The substitution is **cosmetic**: v3 has no `name:` field
-(strict decoding rejects it), so the sentinel sits in `displayName` and `description`, which only show
-up in `sbx kit inspect`; per-sandbox policy rules are labelled from the *sandbox* name, so a wrong
-display name changes no behaviour.
+**The `__PROJECT__` value** comes from `naming_project_id`, whose output is `[a-z0-9-]` only. It is
+cosmetic: v3 has no `name:` field, so it sits in `displayName`. For a `TASK_AGENT_KIT_URL` spec the
+substitution is opt-in and byte-preserving: without the placeholder the file is moved into place untouched.
 
-`tests/unit/scaffold.bats` guards the contract between the shipped presets and the code: every name in
-`scaffold_preset_url` must have a file, every file must use the sentinel in its `displayName`, be a
-schema v3 kit (the `# syntax=docker/sandbox-kit:3` line first, no v2 top-level keys) and install JDK 25,
-and `TASK_AGENT_PRESET_BASE_URL` must point at this repository. Add a preset by adding both the table
-entry and the file — the test fails if you add only one.
+**To add a part:** `AGENT_PARTS` and `compose_part_label` in `lib/compose.sh` (and
+`compose_part_supported` if an agent lacks it), an `# @if` block in the template, the README table and the
+help text. **To add an agent:** `lib/agents.sh`, its update and plugin steps in the template, and a test in
+`tests/spike/sandbox-agents.bats`. Keep `# @if` words in the template to agents, JDK families and parts;
+`tests/unit/compose.bats` checks every combination it can afford to.
 
 ## How the project's own .claude reaches the sandbox
 
@@ -626,10 +657,10 @@ Skills and Claude Code configuration are **kit content, not a task-agent feature
 `CLAUDE.md` generation (F55–F57 in `docs/current-script-analysis.md`) stays unimplemented. Do not add
 a flag, a template or a `.claude/` writer for this.
 
-The `vaadin-claude` preset is where the configuration lives: the Vaadin skills plus
-`mattpocock-skills@claude-plugins-official`, a `lifecycle@1` `files:` entry that writes
-`~/.claude/statusline.sh`, and an install hook that configures it as the status line. `generic` and
-`vaadin` carry none of this; presets do not compose, so the combination ships as its own name.
+The kit template is where the configuration lives, as parts: `vaadin` and `skills` install a plugin with
+the chosen agent's own command, and `statusline` (Claude Code only) is a `lifecycle@1` `files:` entry
+that writes `~/.claude/statusline.sh` plus an install hook that configures it. Text for the agent goes
+into an `agent-context@1` capability, which sbx puts where that agent looks; no kit writes a `CLAUDE.md`.
 
 Four facts about the sandbox that the hook depends on, all established by inspecting a running one
 (re-measured on sbx v0.51.0 with `docker.io/sbx/claude`, Claude Code 2.1.319):
@@ -639,21 +670,20 @@ Four facts about the sandbox that the hook depends on, all established by inspec
 - `~/.claude/skills` is a **read-write mount of the host's** skills directory. A kit must never write
   there — it would install onto the developer's machine. Plugins are container-local; skills go
   through `claude plugin install`.
-- `jq` is in the image. The preset still guards with an apt-get so the step is not silently
-  image-dependent.
+- `jq` is in the images of all four agents.
 - The status line payload carries `.context_window.used_percentage` (Claude Code 2.1.251).
 
-`tests/unit/scaffold.bats` asserts the shape of the shipped preset — status line present, settings
-merged rather than overwritten, nothing written to `~/.claude/skills`, both plugins installed. Whether
+`tests/unit/compose.bats` asserts the shape of the composed kit — status line present, settings merged
+rather than overwritten, nothing written to `~/.claude/skills`, both plugins installed. Whether
 any of it *works* is only knowable from `tests/spike/sandbox-preset-claude.bats`, which needs a real
 sbx and skips without one.
 
 ## How the agent itself is kept up to date
 
-Claude Code is baked into the workload image (`docker.io/sbx/claude` since sbx v0.51.0), and nothing
-inside a sandbox ever refreshes it — a sandbox built from a three-week-old image runs a three-week-old
-agent (issue #19). Every shipped preset therefore carries `claude update || true` as its first install
-hook.
+Every agent is baked into its workload image (`docker.io/sbx/claude` and so on), and nothing inside a
+sandbox ever refreshes it — a sandbox built from a three-week-old image runs a three-week-old agent
+(issue #19). Every composed kit therefore updates its agent in the first install hook, for Claude Code
+with `claude update || true`.
 
 Four things about that decision:
 
@@ -665,14 +695,14 @@ Four things about that decision:
   reach the network must not fail sandbox creation, because the image's version still works. Without
   the guard every offline `task-agent <branch>` would fail at creation. This is the opposite of a
   `|| true` that hides a command which can never work.
-- **The generic preset carries it too.** An out-of-date agent is not a Vaadin-specific problem.
+- **It is not a part.** An out-of-date agent is a problem for every selection.
 - **It only runs at creation, so a long-lived sandbox still ages.** The accepted answer is `--done`
   and start the task again. Verified against a real sandbox: the step took ~7s and moved a fresh
   sandbox from the image's 2.1.246 to 2.1.267, with no addition to the kit's network allowlist —
   the claude agent kit's own allowlist already reaches the release host. Re-verified on sbx v0.51.0
   as a v3 install hook: 2.1.318 to 2.1.319, still with no install-phase allowlist entry for it.
 
-`tests/unit/scaffold.bats` asserts every shipped preset has the step and keeps the guard;
+`tests/unit/compose.bats` asserts that the step is there for every agent and keeps the guard;
 `tests/spike/sandbox-preset-claude.bats` is the only check that it actually updates anything, and it
 skips without a real sbx.
 
@@ -682,18 +712,19 @@ agent-cli passes no `-t`, and there is no Dockerfile here. That is a measured de
 omission. Since sbx v0.51.0 the workload is `docker.io/sbx/claude` (Docker Hardened Images, Debian 13),
 measured on v0.51.0: Python 3.14, a Docker daemon, passwordless `sudo` for the `agent` user, `jq`,
 `git`, `curl` and `apt-get` with `deb.debian.org` and `dhi.io` as sources. **No JDK and no Node** —
-the previous image (`docker/sandbox-templates:claude-code`) had OpenJDK 25 and Node 22, so the presets
-now install them:
+the previous image (`docker/sandbox-templates:claude-code`) had OpenJDK 25 and Node 22, so the kits
+now install them. The codex, copilot and antigravity images are built on the same base:
 
-- **JDK 25** (`openjdk-25-jdk-headless` from Debian; `default-jdk` would be 21) in every preset, with
-  `update-ca-certificates -f` afterwards: the JDK's truststore stays empty until it runs, and Maven
-  then fails with `trustAnchors parameter must be non-empty`. `JAVA_HOME` points at the
-  `/usr/lib/jvm/default-java` symlink the hook creates.
-- **Node** (Debian's, v20) in the Vaadin presets only, for Playwright's installer. Vaadin 25's own
-  frontend build wants a newer Node and installs it into `~/.vaadin` itself.
-- **Playwright** as two hooks: `install-deps` as root, `install chromium` as the agent, so the browser
-  lands in the agent's `~/.cache`. The Chromium download comes from `storage.googleapis.com`, which
-  is therefore in the install-phase allowlist only.
+- **The JDK** from the catalogue, as a tarball into `/usr/lib/jvm/<id>`: Temurin from Adoptium's API
+  (always the newest patch release), JetBrains Runtime from JetBrains (a pinned build). `JAVA_HOME`
+  points at the `/usr/lib/jvm/default-java` symlink the hook creates.
+- **A truststore from the system's certificates**, written with `p11-kit`'s `trust extract`. A JDK's own
+  `cacerts` does not know the sbx proxy's certificate, so Maven would fail; and Debian's
+  `ca-certificates-java` finds no JRE when the JDK is not a Debian package.
+- **Playwright**, with Debian's Node (v20) for its installer, as two hooks: `install-deps` as root,
+  `install chromium` as the agent, so the browser lands in the agent's `~/.cache`. The Chromium download
+  comes from `storage.googleapis.com`, which is therefore in the install-phase allowlist only. Vaadin 25's
+  own frontend build wants a newer Node and installs it into `~/.vaadin` itself.
 
 `mvn` is absent, but Vaadin projects carry the Maven wrapper and `repo.maven.apache.org` is in the
 kit's allowlist. SDKMAN is absent, so a `sdk install java …` line in a kit is dead code. Reach for a

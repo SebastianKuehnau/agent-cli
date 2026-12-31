@@ -36,6 +36,7 @@ setup() {
 
   source "$AGENT_LIB/logging.sh"
   source "$AGENT_LIB/naming.sh"
+  source "$AGENT_LIB/agents.sh"
   source "$AGENT_LIB/sandbox.sh"
 
   TMP="$(make_tmpdir)"
@@ -88,4 +89,24 @@ spike_rm() {
   sandbox_build_attach_argv "$OTHER_SANDBOX"
   run "${AGENT_SBX_ARGV[@]}"
   assert_failure
+}
+
+@test "a sandbox knows the checkout it belongs to, and no other" {
+  # The check behind "belongs to another checkout". The first form is the
+  # workbench, whose .git is part of its workspace; the second is a task, with
+  # the git metadata as a workspace of its own.
+  mkdir -p "$TMP/other/spike-app/.git" "$TMP/worktree"
+
+  sandbox_create "$CLAUDE_SANDBOX" "$REPO/.sbx/kit" "$REPO"
+  run sandbox_is_foreign "$CLAUDE_SANDBOX" "$REPO/.git"
+  assert_failure
+  assert_output_not_contains "Could not check"
+  run sandbox_is_foreign "$CLAUDE_SANDBOX" "$TMP/other/spike-app/.git"
+  assert_success
+
+  sbx create --kit "$REPO/.sbx/kit" --name "$OTHER_SANDBOX" shell "$TMP/worktree" "$REPO/.git"
+  sbx stop "$OTHER_SANDBOX" >/dev/null 2>&1 || true
+  run sandbox_is_foreign "$OTHER_SANDBOX" "$REPO/.git"
+  assert_failure
+  assert_output_not_contains "Could not check"
 }

@@ -1,7 +1,8 @@
 # agent-cli
 
 Orchestrator CLI for isolated AI agent development. Each task gets its own git branch, its own linked
-git worktree, and its own [Docker Sandbox](https://docs.docker.com/ai/sandboxes/) running Claude Code:
+git worktree, and its own [Docker Sandbox](https://docs.docker.com/ai/sandboxes/) running an AI coding agent —
+Claude Code, OpenAI Codex, GitHub Copilot CLI or Google Antigravity:
 
 ```
 branch  →  worktree  →  sandbox  →  agent
@@ -15,8 +16,8 @@ to `git` immediately — the sandbox is the isolation boundary, not a copy of yo
 `bash`, `git`, `curl`, and the [Docker Sandboxes CLI](https://docs.docker.com/reference/cli/sbx/)
 (`sbx`). Nothing else.
 
-`sbx` **v0.51.0 or newer** is required. From v0.51.0 on, sbx runs the claude agent from a published
-schema v3 kit and refuses to combine it with older kits, so the presets `--init` hands out are v3 kits
+`sbx` **v0.51.0 or newer** is required. From v0.51.0 on, sbx runs its agents from published schema v3
+kits and refuses to combine them with older kits, so `--init` writes v3 kits
 — and a project kit written by an earlier `--init` has to be migrated once (see
 [Migrating a v2 kit](#migrating-a-v2-kit-sbx-v0510)). v0.51.0 also stops `sbx cp` from following
 symbolic links out of a mounted directory, which is the direction `task-agent` copies an agent's
@@ -64,7 +65,7 @@ mv ~/.local/bin/agent-task ~/.local/bin/task-agent
 
 ```
 Usage:
-  task-agent --init [<preset>]
+  task-agent --init [<preset> | <selection>]
   task-agent <branch> [--base <branch>]
   task-agent <branch> --fork
   task-agent --done <branch> [--fork] [--force]
@@ -75,15 +76,28 @@ Usage:
   task-agent --version
 
 Commands:
-  --init        Download the Docker Sandbox Kit into the current project,
-                starting from <preset>. Default: generic.
-                  generic         JAVA_HOME, Maven/GitHub network access.
-                  vaadin          generic, plus the Vaadin skills and MCP,
-                                  and Playwright browsers.
+  --init        Create the project's Docker Sandbox Kit, .sbx/kit/spec.yaml.
+                An existing kit is never overwritten; it is yours to edit.
+                Without an argument it asks which agent, JDK and tools you
+                want, or takes the generic preset if there is no terminal.
+                <preset> is one of:
+                  generic         JDK 25, Maven/GitHub network access.
+                  vaadin          JetBrains Runtime 25, the Vaadin skills and
+                                  MCP, and Playwright.
                   vaadin-claude   vaadin, plus general engineering skills and
                                   a context-usage status line.
-                The kit is a starting value: it is yours to edit afterwards,
-                and a later change to the preset does not affect it.
+                <selection> is [<agent>-]<jdk>[-<part>...], for example
+                jbr25-vaadin-playwright or codex-temurin21-docker.
+                  agent   claude (default), codex, copilot, antigravity.
+                  jdk     jbr<version> is JetBrains Runtime with HotswapAgent,
+                          temurin<version> is Eclipse Temurin. The versions are
+                          listed in presets/java-versions.conf.
+                  part    vaadin       Vaadin skills, MCP and network access
+                          playwright   Playwright with Chromium
+                          skills       general engineering skills
+                          statusline   context-usage status line (claude only)
+                          docker       pull images from Docker Hub and ghcr.io
+                          port8080     publish port 8080 to the host
   <branch>      Create or reuse the branch, its worktree and its sandbox,
                 then start the agent inside it.
   --done        Remove the sandbox and worktree for <branch>. The branch
@@ -121,17 +135,22 @@ Options:
 
 ### Using OpenAI inside a sandbox
 
-All presets set `OPENAI_API_KEY=proxy-managed` and allow
+Every kit sets `OPENAI_API_KEY=proxy-managed` and allows
 `api.openai.com`, because apps such as Spring AI treat an empty variable as "not configured". The
 value is only a placeholder: the real key is injected by the sbx proxy once you register it on the host.
 
 ```bash
-sbx secret set -g openai -t "$OPENAI_API_KEY"                        # all future sandboxes
+sbx secret set openai -t "$OPENAI_API_KEY"                           # all sandboxes
 sbx secret set openai --sandbox <sandbox-name> -t "$OPENAI_API_KEY"  # an existing one
 ```
 
 Without that secret the app calls OpenAI and gets a 401 rather than its own "not configured" message.
 An existing sandbox only gets the variable after it is rebuilt from the changed kit.
+
+This needs an API key. sbx keeps one `openai` secret per scope, and `sbx secret set openai --oauth` (a
+ChatGPT login, for Codex) **replaces** the key. That login is only valid for `chatgpt.com`, so apps then
+get no access to `api.openai.com`. If an app needs that access, keep the API key; Codex works with it
+too.
 
 ### Initialise a project
 
@@ -142,64 +161,134 @@ cd ~/projects/my-app
 task-agent --init
 ```
 
-This downloads a Sandbox Kit to `.sbx/kit/spec.yaml` and does nothing else — it does not touch
-`.gitignore`, does not stage or commit anything, and does not create any agent configuration. Edit the
-spec to describe your project's toolchain and network policy, then commit it.
+At a terminal this asks three questions and shows a summary before it writes anything:
 
-An existing `.sbx/kit/spec.yaml` is never overwritten.
+1. **Agent** — Claude Code, OpenAI Codex, GitHub Copilot CLI or Google Antigravity
+2. **JDK** — JetBrains Runtime or Eclipse Temurin, in every LTS version and the releases after the last one
+3. **What else** — tick what the sandbox should have
+
+Arrow keys move, space ticks, enter confirms, `b` goes back, `q` or Ctrl-C cancels. Without a terminal
+(a script, CI) the `generic` preset is created instead.
+
+The result is a Sandbox Kit at `.sbx/kit/spec.yaml`, and nothing else — `--init` does not touch
+`.gitignore`, does not stage or commit anything, and does not create any agent configuration in the
+project. Edit the spec to describe your project's toolchain and network policy, then commit it. Anything
+the questions do not cover, such as another apt package, is an install hook you add there.
+
+An existing `.sbx/kit/spec.yaml` is never overwritten. To start over, move it away first
+(`mv .sbx/kit .sbx/kit.old`).
+
+#### Without questions
+
+Name what you want instead: `[<agent>-]<jdk>[-<part>...]`. The wizard prints this line for the kit it
+created, so the next project can have the same one.
+
+```bash
+task-agent --init jbr25-vaadin-playwright
+task-agent --init codex-temurin21-docker-port8080
+```
+
+| Part | Adds |
+| --- | --- |
+| `vaadin` | the Vaadin skills and MCP server, and network access to Vaadin's docs, licence server and frontend build |
+| `playwright` | Playwright's system libraries and Chromium, and Node for its installer |
+| `skills` | general engineering skills (`mattpocock-skills`) |
+| `statusline` | a status line showing context-window usage; Claude Code only |
+| `docker` | network access to Docker Hub and `ghcr.io` |
+| `port8080` | publishes port 8080 at a host port sbx picks |
+
+Every kit also has `gh`, `git`, `jq` and a Docker daemon of its own, which come with the agent's image,
+Maven and GitHub network access, and a step that updates the agent when the sandbox is built. An image
+bakes in whichever version was current when it was published, so without that step an image a few weeks
+old means an agent a few weeks old. The step cannot fail the build. A long-lived sandbox still ages:
+`task-agent --done <branch>` and starting the task again rebuilds it.
+
+**Databases and other services** run as containers inside the sandbox: with `docker`, `docker run
+postgres` or a Compose file just works there, without your host's Docker.
 
 #### Presets
 
-`--init` takes an optional preset, which decides what the kit starts out containing:
+Three names stand for a common selection:
+
+| Preset | Selection |
+| --- | --- |
+| `generic` | `temurin25` |
+| `vaadin` | `jbr25-vaadin-playwright` |
+| `vaadin-claude` | `jbr25-vaadin-playwright-skills-statusline` |
+
+So `vaadin` on its own is a complete preset, while `vaadin` after a JDK is only the Vaadin part.
+
+#### Choosing the JDK
+
+`jbr<version>` is JetBrains Runtime, `temurin<version>` is Eclipse Temurin. Which versions there are is
+listed in [`presets/java-versions.conf`](presets/java-versions.conf). `--init` downloads that file, so a
+version added there by pull request is offered by every installed `task-agent`, without a release.
+
+Temurin is always the newest patch release at the time a sandbox is built; JetBrains Runtime is a fixed
+build. If the download fails, so does the sandbox build: you never get a different JDK than the one you
+asked for. The Vaadin version is your POM's business, not the kit's — pick a JDK that suits it.
+
+#### Hotswapping with JetBrains Runtime
+
+A `jbr` kit also installs [HotswapAgent](https://hotswapagent.org), so that a running application picks
+up recompiled classes. It is off until the application is started with the arguments in
+`$HOTSWAP_OPTS`:
 
 ```bash
-task-agent --init            # generic (the default)
-task-agent --init vaadin
-task-agent --init vaadin-claude
+./mvnw spring-boot:run -Dspring-boot.run.jvmArguments="$HOTSWAP_OPTS"
+./mvnw compile        # after a change; the running application picks it up
 ```
 
-| Preset | Contains |
+The kit tells the agent to do this by itself. The arguments are deliberately not set for every JVM:
+`JAVA_TOOL_OPTIONS` belongs to sbx, which keeps its proxy settings there, and Maven would load
+HotswapAgent too. With `spring-boot-devtools`, also pass `-Dspring.devtools.restart.enabled=false`.
+
+#### Choosing the agent
+
+The kit names its agent in its second line, and every task of the project uses it:
+
+```yaml
+# task-agent: agent=codex
+```
+
+A kit without that line is for Claude Code. Sign the agent in once per machine, on your host:
+
+| Agent | |
 | --- | --- |
-| `generic` | JDK 25 and `JAVA_HOME`, the `OPENAI_API_KEY` placeholder, Maven and GitHub network access, and a Claude Code update. Deliberately small. |
-| `vaadin` | the above, plus the Vaadin skills and MCP, and Node with Playwright browsers |
-| `vaadin-claude` | the above, plus general engineering skills and a status line showing context-window usage |
+| `claude` | asks when it starts |
+| `codex` | `sbx secret set openai` for an API key; nothing to do if one is stored. With `--oauth` it uses your ChatGPT plan, but [replaces the key](#using-openai-inside-a-sandbox) |
+| `copilot` | the GitHub secret from [GitHub in the sandbox](#github-in-the-sandbox); the account needs Copilot |
+| `antigravity` | `sbx secret set google` |
 
-All three are schema v3 kits and install a JDK, because the claude workload image sbx v0.51.0 uses
-(`docker.io/sbx/claude`, Debian 13) ships none. It does ship Python, Docker, `sudo`, `jq`, `git` and
-`curl`.
+Changing the line is a kit change, so `task-agent <branch>` offers to rebuild the sandbox. If you
+decline, sbx refuses to start that sandbox until you rebuild it or change the line back. The plugin steps
+in the kit belong to the agent it was created for, so it is usually easier to create a new kit.
 
-All three update Claude Code when the sandbox is built. The workload image bakes in whichever
-version was current when it was published, and nothing inside a sandbox ever refreshes it, so without
-this step an image a few weeks old means an agent a few weeks old. The step costs a few seconds per
-sandbox and cannot fail the build: if it cannot reach the network it gives up and the image's version
-is used.
+Two things work for Claude Code only: transcripts are rescued before a sandbox is removed, so **the
+sessions of the other agents are lost with their sandbox**, and only `.claude/` is carried into a
+worktree — commit `.codex/` and the like if a task should see it.
 
-A long-lived sandbox still ages, because the step only runs at creation. `task-agent --done <branch>`
-followed by starting the task again rebuilds it on the current release.
+**Everybody on the project needs a `task-agent` that knows about agents**, i.e. newer than v0.10.1. An
+older one ignores the line and starts Claude Code with a kit made for another agent, whose plugin steps
+then fail while the sandbox is built. Update with `task-agent --update` or `git pull`.
 
-The presets themselves live in this repository under
-[`presets/`](presets/) and are downloaded from its default branch, so the file you read is the file
-`--init` hands out.
+**Gemini CLI** is not available: sbx retired it in v0.53.0, and its last published kit cannot be combined
+with a v3 project kit. Antigravity is Google's successor and uses the same credentials.
 
-> **Changed in this version.** `--init` previously downloaded a single kit from a separate repository,
-> and that kit was Vaadin-specific even though it was the default. `generic` is now genuinely generic;
-> use `--init vaadin` for the Vaadin one.
+#### The kit is yours
 
-A preset is a **starting value, not a dependency**. `--init` writes a copy that your project then owns;
-nothing reads the preset again afterwards, so a preset edited upstream never changes a project that was
-already initialised from it. Delete whatever you do not need — dropping the Playwright install step
-from the `vaadin` kit is three lines.
+What `--init` writes is a **starting value, not a dependency**. It composes the kit from
+[a template](presets/template/spec.yaml) once, and your project owns the result; nothing reads the
+template again afterwards. Delete whatever you do not need. See
+[ADR 0007](docs/adr/0007-the-kit-is-composed-at-init.md) for how and why.
 
-Presets do not compose: `vaadin` contains Playwright rather than being combined with a `playwright`
-preset. See [ADR 0001](docs/adr/0001-presets-as-url-lookup-not-kit-composition.md) for why.
-
-`TASK_AGENT_KIT_URL` still takes precedence over any preset, so you can start from a spec of your own:
+`TASK_AGENT_KIT_URL` takes precedence over everything above, so you can start from a spec of your own:
 
 ```bash
 TASK_AGENT_KIT_URL=https://example.com/my-kit.yaml task-agent --init
 ```
 
-If a preset uses the `__PROJECT__` placeholder, `--init` replaces it with your project's directory
+If that spec uses the `__PROJECT__` placeholder, `--init` replaces it with your project's directory
 name. A spec without the placeholder is copied byte for byte.
 
 #### Your project's own `.claude` comes along
@@ -227,9 +316,9 @@ MCP servers, the status line — is a separate thing, and comes from the kit:
 #### Agent configuration in the sandbox
 
 `task-agent` writes no agent configuration — no `.claude/settings.json`, no `CLAUDE.md`, no MCP file.
-Everything the agent needs inside a sandbox comes from the kit, which is why the `vaadin-claude`
-preset exists (see [ADR 0003](docs/adr/0003-agent-configuration-lives-in-the-preset-kit.md)). Its
-install hooks and `files:` entry do three things:
+Everything the agent needs inside a sandbox comes from the kit (see
+[ADR 0003](docs/adr/0003-agent-configuration-lives-in-the-preset-kit.md)). For Claude Code, the install
+hooks and the `files:` entry of a kit with `vaadin`, `skills` and `statusline` do three things:
 
 - install the Vaadin skills and MCP (`vaadin-skills@vaadin-marketplace`);
 - install general engineering skills — tdd, code review, bug diagnosis and so on
@@ -284,8 +373,8 @@ How this works, read from `com.vaadin:license-checker` 3.1.6:
   is needed, so a renewed `proKey` is picked up without setting the secret again. You need a `proKey`
   on the host first: log in once in a local Vaadin project, or run
   `mvn com.vaadin:vaadin-maven-plugin:download-license`.
-- The `vaadin` and `vaadin-claude` presets allow `tools.vaadin.com` at runtime. A kit that started from
-  `generic` must add it to its `network-policy@1` `runtime.allow` list.
+- A kit with the `vaadin` part allows `tools.vaadin.com` at runtime. Any other kit must add it to its
+  `network-policy@1` `runtime.allow` list.
 - The secret is global. Add `--sandbox <name>` to limit it to one sandbox. A global and a
   sandbox-scoped secret with the same `--env` name conflict: in the measurement the global
   placeholder won.
@@ -326,13 +415,13 @@ sbx secret set github --sandbox <sandbox-name> --command "$(command -v gh) auth 
 `--command` stores a *source*, not a token: sbx runs `gh auth token` on the host whenever it needs
 the secret, so it follows your `gh` login and cannot go stale. The path is absolute because sbx runs
 the command from a fresh temporary directory, not from your shell. `task-agent --list` shows the
-sandbox name. The presets also allow `api.github.com` and `objects.githubusercontent.com` at runtime
+sandbox name. Every kit also allows `api.github.com` and `objects.githubusercontent.com` at runtime
 so `gh` can reach its API.
 
 Do not store the token itself (`-t "$(gh auth token)"`): a stored token that has expired or been
 revoked is worse than none. The sbx proxy adds it to *every* request to github.com — including the
-public plugin marketplaces the `vaadin-claude` preset clones while the sandbox is built — and GitHub
-answers a bad token with `401` instead of ignoring it. Sandbox creation then fails at
+JDK, HotswapAgent and plugin downloads while the sandbox is built — and GitHub answers a bad token with
+`401` instead of ignoring it. Sandbox creation then fails at the JDK step, or at
 **Install the … plugin** with `HTTPS authentication failed` / `unable to get password from user`
 (issue #52). Replace such a secret with the `--command` form above, or remove it with
 `sbx secret rm github` — public repositories need no token.
@@ -347,12 +436,13 @@ To publish a port on a running sandbox, at a host port you choose:
 
 ```bash
 sbx ls                                        # find the sandbox name
-sbx ports agent-my-app-feature-x-a1b2c3 --publish 8080
+sbx port publish agent-my-app-feature-x-a1b2c3 8080:8080
 ```
 
-Since schema v3 a kit can also ask for a port itself, with `com.docker.sandbox/port@1`. sbx then
+The `port8080` part makes the kit ask for a port itself, with `com.docker.sandbox/port@1`. sbx then
 picks the host side — a free loopback port, `127.0.0.1:49152` when measured on v0.51.0 — so look it
-up with `sbx ports <sandbox>`. A kit cannot pin the host port; use `sbx ports --publish` for that.
+up with `sbx port ls <sandbox>`. A kit cannot pin the host port; use `sbx port publish` for that. (Before
+sbx deprecated it, the command was `sbx ports <sandbox> --publish 8080`.)
 
 ```yaml
 capabilities:
@@ -362,10 +452,10 @@ capabilities:
       container: 8080
 ```
 
-Since `sbx` v0.42.0 a published port listens on IPv4 only unless you name the protocol
-(`--publish 8080:8080/tcp` for dual-stack), which is what makes `http://localhost:8080` reach a dev
-server inside the sandbox that binds IPv4. The same version made `sbx ports --publish` start a stopped
-sandbox by itself, so the command above no longer has to be typed while the agent is running.
+A published port listens on IPv4 only unless you name the protocol (`8080:8080/tcp` for dual-stack),
+which is what makes `http://localhost:8080` reach a dev server inside the sandbox that binds IPv4. The
+server must listen on `0.0.0.0`, not only on the sandbox's own `localhost`. Publish while the agent is
+running: the command starts a stopped sandbox, but only for a moment.
 
 Inside the sandbox, `localhost` is the sandbox itself. Services on your **host** are reachable as
 `host.docker.internal`, and the network rule for them is written with the loopback name — a
@@ -382,11 +472,11 @@ refuses to create a sandbox from it. `task-agent` checks first and stops before 
 only combine the claude agent with v3 kits.
 ```
 
-Start from a v3 preset and carry your own changes over:
+Create a new kit and carry your own changes over:
 
 ```bash
 mv .sbx/kit .sbx/kit.v2
-task-agent --init vaadin            # or generic / vaadin-claude
+task-agent --init
 # port your additions from .sbx/kit.v2/spec.yaml, then delete .sbx/kit.v2
 ```
 
@@ -395,7 +485,7 @@ The format changed in more than its version number: `setup.install` became insta
 `install` and `runtime` allowlists, `environment.variables` became `args` with `env:`, and `name:` is
 gone. Install hooks see only `PATH`, `HOME` and a few shell basics; list anything else in the hook's
 `env:`. The [v3 specification](https://github.com/docker/sandbox-kit-spec/blob/main/docs/spec/SPEC-v3.md)
-has the details, and the shipped presets are worked examples.
+has the details, and the kit `--init` writes is a worked example.
 
 Sandboxes that already exist keep working with the kit they were built from: `task-agent` still
 attaches to them. It will not rebuild one from a v2 kit, though — that would remove the sandbox and
@@ -429,8 +519,9 @@ only inside the container, so `task-agent` asks first, and tells you what is at 
 [task-agent] warning: The Sandbox Kit changed since sandbox 'agent-my-app-…' was created.
 [task-agent] warning: Applying it recreates that sandbox from scratch, so anything that exists
 [task-agent] warning: only inside the container is lost.
-[task-agent] warning: The agent's transcripts are copied to the host first, so they still
+[task-agent] warning: Claude Code's transcripts are copied to the host first, so they still
 [task-agent] warning: reach /insights, but the session itself cannot be resumed afterwards.
+[task-agent] warning: Sessions of any other agent are lost.
 [task-agent] warning: The checkout on the host, its files and its commits are not affected.
 [task-agent] Recreate 'agent-my-app-…' from the current kit? [y/N]
 ```
@@ -457,7 +548,7 @@ task-agent feature/new-crud
 ```
 
 That single command creates the branch from `main`, creates a worktree for it, creates a sandbox, and
-starts Claude Code inside it. To base a new branch on something else:
+starts the agent inside it. To base a new branch on something else:
 
 ```bash
 task-agent feature/new-crud --base develop
@@ -481,6 +572,11 @@ For a repository at `~/projects/my-app` and branch `feature/new-crud`:
 
 The trailing hash is derived from the raw branch name, so `feature/foo` and `feature-foo` never
 collide.
+
+`my-app` is the directory's name, not its path. Two checkouts of the same name in different places
+therefore get the same sandbox names. `task-agent` notices and refuses to open, rebuild or remove a
+sandbox of the other checkout. To use both, rename one of the directories; if it has worktrees, run
+`git worktree repair` in it afterwards.
 
 There is no state file. What exists is rediscovered from `git worktree list` and `sbx ls`, so you can
 inspect and clean up with plain `git` and `sbx` commands. The one thing written down — which Sandbox
@@ -630,6 +726,17 @@ TASK_AGENT_RESCUE_TRANSCRIPTS=no task-agent --done feature/new-crud
 
 One limit worth knowing: this only covers teardowns `task-agent` performs. Removing a sandbox yourself
 with `sbx rm`, `sbx prune` or `sbx reset` takes its transcripts with it.
+
+#### Volumes in your own kit
+
+The kits `--init` writes keep nothing outside the sandbox. If you add storage with
+`com.docker.sandbox/volume@1`, sbx keeps it when the sandbox is removed, and gives it back to the next
+sandbox of that name — the same branch, or the workbench. `--done` does not delete it. To do so:
+
+```bash
+sbx volume ls --sandbox <sandbox-name>
+sbx volume rm $(sbx volume ls -q --sandbox <sandbox-name>)
+```
 
 ### Updating task-agent
 

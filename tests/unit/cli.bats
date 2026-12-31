@@ -189,10 +189,9 @@ cli() {
     fail "unexpected stderr: $stderr"
 }
 
-@test "--init's positional argument is a preset, so a branch name is rejected" {
-  # --init used to reject every positional argument. It now takes one: a preset
-  # name. A branch name is not one, so it still fails — with the message that
-  # says what the argument is actually for.
+@test "--init's positional argument is a preset or selection, so a branch name is rejected" {
+  # A branch name is neither, so it fails with the message that says what the
+  # argument is actually for.
   cli --init feature/x
   assert_failure
   [[ "$stderr" == *"Unknown preset: feature/x"* ]] ||
@@ -524,14 +523,10 @@ cli() {
 # --- environment preconditions ---------------------------------------------
 
 @test "a missing sbx CLI produces an actionable error" {
-  # A PATH with git and curl but deliberately no sbx.
   local stub="$TMP/nosbx"
-  mkdir -p "$stub"
-  ln -s "$(command -v git)" "$stub/git"
-  ln -s "$(command -v curl)" "$stub/curl"
-  ln -s "$(command -v shasum 2>/dev/null || command -v sha256sum)" "$stub/shasum" 2>/dev/null || true
+  make_path_without_sbx "$stub"
 
-  run --separate-stderr env PATH="$stub:/usr/bin:/bin" \
+  run --separate-stderr env PATH="$stub" \
     bash -c "cd '$REPO' && '$TASK_AGENT' feature/x"
   assert_failure
   [[ "$stderr" == *"sbx"* ]] || fail "unexpected stderr: $stderr"

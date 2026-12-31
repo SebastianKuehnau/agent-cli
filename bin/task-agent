@@ -34,6 +34,10 @@ source "$AGENT_LIB_DIR/naming.sh"
 source "$AGENT_LIB_DIR/git.sh"
 source "$AGENT_LIB_DIR/worktree.sh"
 source "$AGENT_LIB_DIR/sandbox.sh"
+source "$AGENT_LIB_DIR/agents.sh"
+source "$AGENT_LIB_DIR/jdks.sh"
+source "$AGENT_LIB_DIR/compose.sh"
+source "$AGENT_LIB_DIR/wizard.sh"
 source "$AGENT_LIB_DIR/scaffold.sh"
 source "$AGENT_LIB_DIR/kit.sh"
 source "$AGENT_LIB_DIR/transcripts.sh"
@@ -47,7 +51,7 @@ readonly AGENT_DEFAULT_BASE_BRANCH="main"
 usage() {
   cat <<'EOF'
 Usage:
-  task-agent --init [<preset>]
+  task-agent --init [<preset> | <selection>]
   task-agent <branch> [--base <branch>]
   task-agent <branch> --fork
   task-agent --done <branch> [--fork] [--force]
@@ -58,15 +62,28 @@ Usage:
   task-agent --version
 
 Commands:
-  --init        Download the Docker Sandbox Kit into the current project,
-                starting from <preset>. Default: generic.
-                  generic         JAVA_HOME, Maven/GitHub network access.
-                  vaadin          generic, plus the Vaadin skills and MCP,
-                                  and Playwright browsers.
+  --init        Create the project's Docker Sandbox Kit, .sbx/kit/spec.yaml.
+                An existing kit is never overwritten; it is yours to edit.
+                Without an argument it asks which agent, JDK and tools you
+                want, or takes the generic preset if there is no terminal.
+                <preset> is one of:
+                  generic         JDK 25, Maven/GitHub network access.
+                  vaadin          JetBrains Runtime 25, the Vaadin skills and
+                                  MCP, and Playwright.
                   vaadin-claude   vaadin, plus general engineering skills and
                                   a context-usage status line.
-                The kit is a starting value: it is yours to edit afterwards,
-                and a later change to the preset does not affect it.
+                <selection> is [<agent>-]<jdk>[-<part>...], for example
+                jbr25-vaadin-playwright or codex-temurin21-docker.
+                  agent   claude (default), codex, copilot, antigravity.
+                  jdk     jbr<version> is JetBrains Runtime with HotswapAgent,
+                          temurin<version> is Eclipse Temurin. The versions are
+                          listed in presets/java-versions.conf.
+                  part    vaadin       Vaadin skills, MCP and network access
+                          playwright   Playwright with Chromium
+                          skills       general engineering skills
+                          statusline   context-usage status line (claude only)
+                          docker       pull images from Docker Hub and ghcr.io
+                          port8080     publish port 8080 to the host
   <branch>      Create or reuse the branch, its worktree and its sandbox,
                 then start the agent inside it.
   --done        Remove the sandbox and worktree for <branch>. The branch
@@ -186,7 +203,7 @@ main() {
       *)
         if [[ -n "$branch" ]]; then
           error "Unexpected extra argument: $1"
-          error "Only one branch name (or, with --init, one preset) may be given."
+          error "Only one branch name (or, with --init, one preset or selection) may be given."
           usage >&2
           exit 1
         fi
@@ -308,7 +325,8 @@ main() {
       usage >&2
       exit 1
     fi
-    # For --init the single positional argument is a preset name, not a branch.
+    # For --init the single positional argument is a preset or a selection, not
+    # a branch.
     cmd_init "$branch"
     return
   fi
@@ -396,21 +414,13 @@ main() {
 }
 
 cmd_init() {
-  local preset="${1:-}"
-
   git_require_git
   git_require_repo
 
   local main_root
   main_root="$(git_main_repo_root)" || exit 1
 
-  # Pass the preset only when one was actually named, so scaffold_init can tell
-  # "no preset given" (use the default) from an explicit one.
-  if [[ -n "$preset" ]]; then
-    scaffold_init "$main_root" "$preset"
-  else
-    scaffold_init "$main_root"
-  fi
+  scaffold_init "$main_root" "${1:-}"
 }
 
 # cmd_list [all]

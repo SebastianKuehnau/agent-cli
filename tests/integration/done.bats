@@ -520,3 +520,27 @@ arg:rm"
   assert_success
   [[ ! -d "$(expected_worktree feature/base-fork)" ]] || fail "fork worktree left behind"
 }
+
+# --- a sandbox of another checkout with the same directory name --------------
+
+@test "--done keeps another checkout's sandbox but removes its own worktree" {
+  task feature/new-crud
+  assert_success
+  echo task-agent:foreign >"$FAKE_SBX_DIR/owner"
+
+  task --done feature/new-crud
+  assert_success
+  [[ "$stderr" == *"belongs to another checkout"* ]] || fail "not reported: $stderr"
+  assert_equal "$(fake_sbx_subcommand_call_count rm)" "0"
+  assert_equal "$(fake_sbx_subcommand_call_count cp)" "0"
+  [[ ! -e "$(expected_worktree feature/new-crud)" ]] || fail "the worktree is still there"
+}
+
+@test "--done still removes a sandbox that cannot say whose it is" {
+  task feature/new-crud
+  : >"$FAKE_SBX_DIR/owner"
+  task --done feature/new-crud
+  assert_success
+  [[ "$stderr" == *"Could not check"* ]] || fail "not reported: $stderr"
+  assert_equal "$(fake_sbx_subcommand_call_count rm)" "1"
+}

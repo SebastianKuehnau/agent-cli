@@ -22,6 +22,34 @@ AGENT_SESSION_SH_LOADED=1
 # means recreating the sandbox, so this is deliberately not silent by default.
 : "${TASK_AGENT_KIT_RECREATE:=ask}"
 
+# session_use_kit_agent <main-root>
+#
+# Start the agent the project's kit is for. Called before anything is created,
+# so an unknown agent costs a re-run rather than a half-built task.
+session_use_kit_agent() {
+  local agent
+  agent="$(scaffold_kit_agent "$1")" || exit 1
+  sandbox_use_agent "$agent"
+}
+
+# session_foreign_lines <sandbox> <main-root> — what to tell the user about a
+# sandbox of the same name that belongs to another checkout, one line each.
+session_foreign_lines() {
+  printf '%s\n' \
+    "Sandbox '$1' belongs to another checkout, not to this one:" \
+    "  $2" \
+    "Sandbox names come from the directory's name, so two checkouts with the same" \
+    "name share them. Rename one of the two directories to use both." \
+    "'sbx ls' shows which directory the sandbox works in. If that one no longer" \
+    "exists, remove the sandbox by hand: sbx rm $1"
+}
+
+# session_refuse_foreign <sandbox> <main-root> — die if it is another checkout's.
+session_refuse_foreign() {
+  sandbox_is_foreign "$1" "$(git_git_metadata_dir "$2")" || return 0
+  die "$(session_foreign_lines "$1" "$2")"
+}
+
 # session_start <branch> <base>
 session_start() {
   local branch="$1" base="$2"
@@ -43,6 +71,7 @@ session_start() {
 
   # Fail before creating anything if the project has not been initialised.
   scaffold_require_kit "$main_root"
+  session_use_kit_agent "$main_root"
 
   # The main checkout is never a task's worktree (issue #36). Git reports it
   # alongside the linked worktrees, so without this a task for the branch
@@ -57,6 +86,16 @@ session_start() {
       "  task-agent --here" \
       "To run a parallel task on top of it, fork it:" \
       "  task-agent $branch --fork"
+  fi
+
+  # Looked up before the branch and the worktree are created, so that a sandbox
+  # of another checkout stops the start with nothing left behind.
+  local project sandbox reuse=""
+  project="$(naming_project_id "$main_root")"
+  sandbox="$(naming_sandbox_name "$project" "$branch")"
+  if sandbox_exists "$sandbox"; then
+    session_refuse_foreign "$sandbox" "$main_root"
+    reuse=1
   fi
 
   local branch_state
@@ -78,15 +117,11 @@ session_start() {
   # still a task, and refusing to start would be the worse outcome.
   projectconfig_seed "$main_root" "$worktree" || true
 
-  local project sandbox
-  project="$(naming_project_id "$main_root")"
-  sandbox="$(naming_sandbox_name "$project" "$branch")"
-
   local kit_dir kit_hash
   kit_dir="$(scaffold_kit_dir "$main_root")"
   kit_hash="$(scaffold_kit_hash "$main_root")" || kit_hash=""
 
-  if sandbox_exists "$sandbox"; then
+  if [[ -n "$reuse" ]]; then
     info "Reusing sandbox '$sandbox'"
     session_sync_kit "$main_root" "$sandbox" "$kit_dir" "$kit_hash" \
       "task-agent --done <branch>" \
@@ -203,8 +238,9 @@ session_kit_should_recreate() {
   warning "The Sandbox Kit changed since sandbox '$sandbox' was created."
   warning "Applying it recreates that sandbox from scratch, so anything that exists"
   warning "only inside the container is lost."
-  warning "The agent's transcripts are copied to the host first, so they still"
+  warning "Claude Code's transcripts are copied to the host first, so they still"
   warning "reach /insights, but the session itself cannot be resumed afterwards."
+  warning "Sessions of any other agent are lost."
   warning "The checkout on the host, its files and its commits are not affected."
 
   if [[ ! -t 0 ]]; then
@@ -230,6 +266,8 @@ session_kit_kept() {
   warning "$2 Sandbox '$1' keeps the kit it was created with."
   warning "To apply the current kit later, rebuild the sandbox:"
   warning "  $3   # then start it again"
+  warning "If the kit now names another agent, sbx refuses to start this sandbox"
+  warning "until you do."
 }
 
 # session_done <branch> [force]
@@ -283,12 +321,20 @@ session_done() {
   sandbox="$(naming_sandbox_name "$project" "$branch")"
 
   if sandbox_exists "$sandbox"; then
-    # Last chance to get the agent's transcripts out: they exist only inside
-    # the container. Deliberately not allowed to abort the teardown — a broken
-    # rescue must never leave an undeletable sandbox behind.
-    transcripts_rescue "$sandbox" || true
-    info "Removing sandbox '$sandbox'"
-    sandbox_remove "$sandbox"
+    if sandbox_is_foreign "$sandbox" "$(git_git_metadata_dir "$main_root")"; then
+      # Not this task's, so it stays. The worktree is, so its removal goes on.
+      local line
+      while IFS= read -r line; do
+        warning "$line"
+      done < <(session_foreign_lines "$sandbox" "$main_root")
+    else
+      # Last chance to get the agent's transcripts out: they exist only inside
+      # the container. Deliberately not allowed to abort the teardown — a broken
+      # rescue must never leave an undeletable sandbox behind.
+      transcripts_rescue "$sandbox" || true
+      info "Removing sandbox '$sandbox'"
+      sandbox_remove "$sandbox"
+    fi
   else
     info "No sandbox found for '$branch'"
   fi
@@ -380,6 +426,7 @@ session_workbench_start() {
 
   transcripts_validate_mode
   scaffold_require_kit "$main_root"
+  session_use_kit_agent "$main_root"
 
   local sandbox
   sandbox="$(naming_workbench_name "$(naming_project_id "$main_root")")"
@@ -390,6 +437,7 @@ session_workbench_start() {
   kit_hash="$(scaffold_kit_hash "$main_root")" || kit_hash=""
 
   if sandbox_exists "$sandbox"; then
+    session_refuse_foreign "$sandbox" "$main_root"
     info "Reusing workbench '$sandbox'"
     session_sync_kit "$main_root" "$sandbox" "$kit_dir" "$kit_hash" \
       "task-agent --done --here" "$main_root"
@@ -436,6 +484,7 @@ session_workbench_done() {
   sandbox="$(naming_workbench_name "$(naming_project_id "$main_root")")"
 
   if sandbox_exists "$sandbox"; then
+    session_refuse_foreign "$sandbox" "$main_root"
     transcripts_rescue "$sandbox" || true
     info "Removing workbench '$sandbox'"
     sandbox_remove "$sandbox"

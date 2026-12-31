@@ -10,29 +10,16 @@
 #   compose: duplicate kit name "<name>" — each kit in a composition must have
 #   a unique name
 #
-# sbx v0.48.0 changed that (issue #37). Re-adding a same-named kit now
-# succeeds, and the tests below pin down what it does instead, because that —
-# not the success alone — is what a decision to use it would rest on:
+# sbx v0.48.0 changed that (issue #37): re-adding a same-named kit replaces it,
+# but reruns the kit's install steps on top of the kept container, every time.
+# A sandbox then depends on its kit history rather than on the current kit,
+# which is why task-agent keeps remove-then-create.
 #
-#   - the kit list stays one entry: the same-named kit is replaced, not
-#     appended (read from `sbx inspect --json`, which reports a sandbox's kits
-#     as the references it was given — a path, not a digest);
-#   - the changed kit's content takes effect;
-#   - files in the container survive, in $HOME and outside it — the swap
-#     container runs from an image committed from the old one;
-#   - the workspace is still the host's bind mount;
-#   - the network allowlist is replaced too: the old kit's hosts are denied,
-#     the new kit's allowed;
-#   - the new kit's setup.install steps run, on top of the kept container, and
-#     on *every* `sbx kit add` — an unchanged step runs again, and a removed
-#     step's effects stay. Unlike a fresh sandbox, the result depends on
-#     history, so every install step would have to be idempotent.
-#
-# task-agent keeps remove-then-create anyway (decided in issue #37): the last
-# two findings make a sandbox depend on its kit history rather than on the
-# current kit. These tests stay so a later sbx change is visible. The help text
-# still says "appended to its original kit list", and the command is still
-# EXPERIMENTAL.
+# On v0.57.0 the command is deprecated ("In the future, you will only be able
+# to add kits when creating sandboxes"), and a kit that asks for more than the
+# sandbox was granted needs an answer at a terminal. The six tests that added a
+# changed kit could no longer pass and were removed; the two left hold the
+# reason for the decision and may go with the command.
 #
 # Skipped automatically when sbx is unavailable, so the normal suite stays
 # runnable everywhere. Run explicitly with:
@@ -54,6 +41,7 @@ setup() {
   source "$AGENT_LIB/logging.sh"
   source "$AGENT_LIB/naming.sh"
   source "$AGENT_LIB/git.sh"
+  source "$AGENT_LIB/agents.sh"
   source "$AGENT_LIB/sandbox.sh"
   source "$AGENT_LIB/scaffold.sh"
   source "$AGENT_LIB/kit.sh"
@@ -116,15 +104,7 @@ create_sandbox() {
   sbx create --kit "$KIT_DIR" --name "$SANDBOX" shell "$REPO"
 }
 
-# --- what `sbx kit add` does with the project's own kit (v0.48.0) ----------
-
-# kit_entries — how many times the project kit appears in the sandbox's kit list.
-#
-# Counted as the quoted path, so the workspace (a prefix of it) never matches.
-# No JSON parser: jq is not a dependency, not even for the spikes.
-kit_entries() {
-  sbx inspect --json "$SANDBOX" | grep -cF "\"$KIT_DIR\"" || true
-}
+# --- what `sbx kit add` does with the project's own kit ---------------------
 
 @test "sbx kit add accepts the kit a sandbox already has" {
   # Up to v0.42.1 this failed with "duplicate kit name". If it starts failing
@@ -133,83 +113,6 @@ kit_entries() {
 
   run sbx kit add "$SANDBOX" "$KIT_DIR"
   assert_success
-}
-
-@test "re-adding a changed kit replaces it instead of appending a second copy" {
-  create_sandbox
-  assert_equal "$(kit_entries)" "1"
-
-  write_kit "edited after the sandbox existed" "two"
-  sbx kit add "$SANDBOX" "$KIT_DIR"
-  assert_equal "$(kit_entries)" "1"
-
-  write_kit "edited a second time" "three"
-  sbx kit add "$SANDBOX" "$KIT_DIR"
-  assert_equal "$(kit_entries)" "1"
-}
-
-@test "the changed kit's content takes effect after sbx kit add" {
-  create_sandbox
-  run sbx exec "$SANDBOX" sh -c 'printf %s "$SPIKE_VALUE"'
-  assert_equal "$output" "one"
-
-  write_kit "edited after the sandbox existed" "two"
-  sbx kit add "$SANDBOX" "$KIT_DIR"
-
-  run sbx exec "$SANDBOX" sh -c 'printf %s "$SPIKE_VALUE"'
-  assert_success
-  assert_equal "$output" "two"
-}
-
-@test "container files survive sbx kit add, unlike remove-then-create" {
-  create_sandbox
-  sbx exec "$SANDBOX" sh -c 'echo kept > "$HOME/spike-marker"; echo kept > /tmp/spike-marker'
-
-  write_kit "edited after the sandbox existed" "two"
-  sbx kit add "$SANDBOX" "$KIT_DIR"
-
-  run sbx exec "$SANDBOX" cat /home/agent/spike-marker /tmp/spike-marker
-  assert_success
-  assert_equal "${output//$'\r'/}" $'kept\nkept'
-}
-
-@test "the workspace is still the host's bind mount after sbx kit add" {
-  create_sandbox
-  write_kit "edited after the sandbox existed" "two"
-  sbx kit add "$SANDBOX" "$KIT_DIR"
-
-  run sbx exec "$SANDBOX" sh -c "printf 'from sandbox\\n' > '$REPO/after-kit-add.txt'"
-  assert_success
-  assert_equal "$(cat "$REPO/after-kit-add.txt")" "from sandbox"
-}
-
-# network_decision <value> — Allowed or Denied, for the host kit <value> allows.
-network_decision() {
-  sbx policy check network --sandbox "$SANDBOX" "agent-cli-spike-$1.example.com" |
-    grep -oE 'Allowed|Denied' | head -1
-}
-
-@test "sbx kit add replaces the network allowlist" {
-  create_sandbox
-  assert_equal "$(network_decision one)" "Allowed"
-  assert_equal "$(network_decision two)" "Denied"
-
-  write_kit "edited after the sandbox existed" "two"
-  sbx kit add "$SANDBOX" "$KIT_DIR"
-
-  assert_equal "$(network_decision one)" "Denied"
-  assert_equal "$(network_decision two)" "Allowed"
-}
-
-@test "sbx kit add runs the new kit's install steps on top of the kept container" {
-  create_sandbox
-  write_kit "edited after the sandbox existed" "two"
-  sbx kit add "$SANDBOX" "$KIT_DIR"
-
-  # "one" is the first kit's step, kept with the container; "two" ran on add.
-  run sbx exec "$SANDBOX" cat /tmp/spike-setup.log
-  assert_success
-  assert_equal "${output//$'\r'/}" $'one\ntwo'
 }
 
 @test "sbx kit add runs an unchanged install step again" {

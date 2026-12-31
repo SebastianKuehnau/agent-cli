@@ -14,11 +14,17 @@ if [[ -n "${AGENT_SANDBOX_SH_LOADED:-}" ]]; then
 fi
 AGENT_SANDBOX_SH_LOADED=1
 
-# The agent sbx runs inside the sandbox. Phase 1 supports Claude only.
-readonly AGENT_SBX_AGENT="claude"
+# The agent sbx runs inside the sandbox, as sbx names it. Set from the project
+# kit by sandbox_use_agent; Claude until then, and for every kit that names none.
+AGENT_SBX_AGENT="claude"
 
 # Populated by the sandbox_build_*_argv functions.
 declare -a AGENT_SBX_ARGV=()
+
+# sandbox_use_agent <name> — select the agent for the argv functions below.
+sandbox_use_agent() {
+  AGENT_SBX_AGENT="$(agents_sbx_ref "$1")"
+}
 
 # sandbox_require_cli
 sandbox_require_cli() {
@@ -77,6 +83,47 @@ sandbox_list_names() {
 sandbox_die_unreachable() {
   die "Docker Sandboxes did not answer: 'sbx ls' exited with status $1." \
     "The sbx output above should explain why; 'sbx version' shows whether the daemon is running."
+}
+
+# Runs inside a sandbox. The answers are words rather than an exit status,
+# because `sbx exec` failing must not read as an answer.
+# shellcheck disable=SC2016  # expanded by the shell in the sandbox, not here.
+readonly AGENT_SANDBOX_OWNER_SCRIPT='if [ -e "$1" ]; then echo task-agent:mine; else echo task-agent:foreign; fi'
+
+# sandbox_build_owner_argv <name> <git-metadata-dir>
+sandbox_build_owner_argv() {
+  AGENT_SBX_ARGV=(sbx exec "$1" sh -c "$AGENT_SANDBOX_OWNER_SCRIPT" sh "$2")
+}
+
+# sandbox_is_foreign <name> <git-metadata-dir>
+#
+# Does this sandbox belong to another checkout? Sandbox names contain the
+# project's directory name but not its path, so ~/a/app and ~/b/app derive the
+# same ones: without this check `--here` in one opens the agent on the other's
+# files, and `--done` in one deletes the other's sandbox.
+#
+# Every workspace is mounted at its host path, and every sandbox task-agent
+# creates mounts the main repository's git metadata, on its own or as part of
+# the main checkout. So that path exists inside exactly the sandboxes of this
+# checkout. Asking the sandbox needs no JSON parser; that `sbx exec` starts a
+# stopped one is accepted, since what follows starts it anyway.
+#
+# Only a clear "no" counts as foreign. A sandbox that cannot answer is reported
+# and treated as ours: a broken sandbox must stay removable.
+sandbox_is_foreign() {
+  local out line
+  sandbox_build_owner_argv "$1" "$2"
+  out="$("${AGENT_SBX_ARGV[@]}" 2>/dev/null </dev/null)" || true
+
+  while IFS= read -r line; do
+    case "${line%$'\r'}" in
+      task-agent:mine) return 1 ;;
+      task-agent:foreign) return 0 ;;
+    esac
+  done <<<"$out"
+
+  warning "Could not check that sandbox '$1' belongs to this checkout."
+  return 1
 }
 
 # sandbox_build_create_argv <name> <kit-dir> <workspace> [extra-workspace...]
