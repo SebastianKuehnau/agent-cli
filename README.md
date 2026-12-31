@@ -268,7 +268,7 @@ Two things work for Claude Code only: transcripts are rescued before a sandbox i
 sessions of the other agents are lost with their sandbox**, and only `.claude/` is carried into a
 worktree — commit `.codex/` and the like if a task should see it.
 
-**Everybody on the project needs a `task-agent` that knows about agents**, i.e. newer than v0.10.0. An
+**Everybody on the project needs a `task-agent` that knows about agents**, i.e. newer than v0.10.1. An
 older one ignores the line and starts Claude Code with a kit made for another agent, whose plugin steps
 then fail while the sandbox is built. Update with `task-agent --update` or `git pull`.
 

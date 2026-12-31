@@ -176,7 +176,7 @@ scaffold_kit_hash() {
 #
 # The files presets/{generic,vaadin,vaadin-claude}/spec.yaml are *not* what
 # these names produce: they are frozen, and only there because task-agent up to
-# v0.10.0 downloads them by URL.
+# v0.10.1 downloads them by URL.
 scaffold_preset_selection() {
   case "$1" in
     generic) printf 'temurin25' ;;

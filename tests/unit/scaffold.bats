@@ -411,7 +411,7 @@ made_from() {
 
 # --- the frozen presets -----------------------------------------------------
 #
-# task-agent up to v0.10.0 downloads presets/<name>/spec.yaml from the default
+# task-agent up to v0.10.1 downloads presets/<name>/spec.yaml from the default
 # branch. Nothing in this version reads those files, so deleting or changing one
 # breaks --init only for others, where no other test would notice.
 

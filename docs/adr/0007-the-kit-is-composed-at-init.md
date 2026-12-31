@@ -43,7 +43,7 @@ selection, so there is nothing it can do that an argument cannot, and it prints 
 - **The template can outgrow an installed version.** Its first line carries `# @format 1`. A task-agent
   that does not know the format stops and says to run `--update`, instead of writing a broken kit. Raise
   the number only when an older renderer would get the new template wrong.
-- **The old files are frozen.** task-agent up to v0.10.0 downloads
+- **The old files are frozen.** task-agent up to v0.10.1 downloads
   `presets/{generic,vaadin,vaadin-claude}/spec.yaml` as they are. They may not be deleted, renamed or
   turned into templates; a test holds their checksums.
 - **`generic` changed.** It installs Eclipse Temurin 25 rather than Debian's OpenJDK 25, because the

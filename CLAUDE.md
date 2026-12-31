@@ -71,7 +71,7 @@ lib/session.sh       orchestration of `task-agent <branch>`, `task-agent --done 
 lib/selfupdate.sh    `--update` only: version probe, then install the latest release in place
 presets/template/spec.yaml   the kit template; published: every installed version downloads it
 presets/java-versions.conf   the Java catalogue; published likewise
-presets/{generic,vaadin,vaadin-claude}/  frozen, for task-agent up to v0.10.0 only — never edit
+presets/{generic,vaadin,vaadin-claude}/  frozen, for task-agent up to v0.10.1 only — never edit
 scripts/build-bundle.sh  dev-time only: concatenates bin/ + lib/ into the single-file release
                          artifact `.github/workflows/publish.yml` publishes; not runtime code
 tests/               bats suite (see below)
@@ -575,7 +575,7 @@ Seven things about this are load-bearing.
    `--init` writes, on the next push, for every installed version. When an older renderer would get the
    new template wrong, raise `# @format` in the template and `AGENT_TEMPLATE_FORMAT` together: installed
    versions then ask for `--update` instead of writing a broken kit.
-2. **The three old preset files are frozen.** task-agent up to v0.10.0 downloads them as they are. A test
+2. **The three old preset files are frozen.** task-agent up to v0.10.1 downloads them as they are. A test
    holds their checksums.
 3. **The wizard can do nothing an argument cannot.** It fills in `AGENT_SEL_*` and touches no file, and
    `--init` prints the equivalent command afterwards. Keep new questions that way.
