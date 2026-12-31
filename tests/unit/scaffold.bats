@@ -217,293 +217,208 @@ init_with_url() {
   assert_success
 }
 
-# --- presets ----------------------------------------------------------------
+# --- presets and selections --------------------------------------------------
 #
-# TASK_AGENT_PRESET_BASE_URL is redirected at a local directory laid out the way
-# the publishing repository is, so preset *resolution* is exercised without
-# network. TASK_AGENT_KIT_URL must be unset for these: it deliberately wins over
-# any preset.
+# TASK_AGENT_PRESET_BASE_URL points at this checkout, which is laid out the way
+# the publishing repository is — it is that repository — so --init is exercised
+# with the shipped template and without network. TASK_AGENT_KIT_URL must be
+# unset for these: it deliberately wins over any argument.
 
-# make_preset_base — build a local stand-in for the preset publishing repo.
-#
-# The `generic` stand-in deliberately carries no __PROJECT__ sentinel, so the
-# byte-for-byte assertion below tests something: a spec that does not opt in is
-# copied untouched. The shipped presets both use the sentinel, which is asserted
-# separately at the bottom of this file.
-make_preset_base() {
-  BASE="$TMP/preset-base"
-  mkdir -p "$BASE/presets/generic" "$BASE/presets/vaadin" \
-    "$BASE/presets/vaadin-claude"
-  printf '# syntax=docker/sandbox-kit:3\nschemaVersion: "3"\nkind: mixin\ndisplayName: generic-marker\n' \
-    >"$BASE/presets/generic/spec.yaml"
-  printf '# syntax=docker/sandbox-kit:3\nschemaVersion: "3"\nkind: mixin\ndisplayName: __PROJECT__ env\ndescription: __PROJECT__ kit\n' \
-    >"$BASE/presets/vaadin/spec.yaml"
-  printf '# syntax=docker/sandbox-kit:3\nschemaVersion: "3"\nkind: mixin\ndisplayName: __PROJECT__ claude\ndescription: __PROJECT__ kit\n' \
-    >"$BASE/presets/vaadin-claude/spec.yaml"
-}
-
-# init_preset <dir> [preset...] — run --init against the local preset base.
-init_preset() {
+# init_kit <dir> [argument...] — run --init against this checkout's presets/.
+init_kit() {
   local dir="$1"
   shift
   run --separate-stderr env \
     -u TASK_AGENT_KIT_URL \
-    TASK_AGENT_PRESET_BASE_URL="file://$BASE" \
+    TASK_AGENT_PRESET_BASE_URL="${BASE:-file://$AGENT_REPO_ROOT}" \
     bash -c "cd '$dir' && '$TASK_AGENT' --init $*"
 }
 
-@test "--init with no preset resolves the generic preset" {
-  make_preset_base
-  init_preset "$REPO"
-  assert_success
-  grep -q 'displayName: generic-marker' "$REPO/.sbx/kit/spec.yaml" ||
-    fail "did not get the generic preset: $(cat "$REPO/.sbx/kit/spec.yaml")"
-  [[ "$stderr" == *"'generic' preset"* ]] || fail "unexpected stderr: $stderr"
+# made_from <selection> — assert which selection the project's kit came from.
+made_from() {
+  grep -qF "task-agent --init $1\`" "$REPO/.sbx/kit/spec.yaml" ||
+    fail "expected a kit made from '$1', got: $(grep -F -- '--init' "$REPO/.sbx/kit/spec.yaml")"
 }
 
-@test "--init vaadin resolves the vaadin preset" {
-  make_preset_base
-  init_preset "$REPO" vaadin
+@test "--init without an argument and without a terminal creates the generic preset" {
+  init_kit "$REPO"
   assert_success
-  grep -q 'displayName: my-app env' "$REPO/.sbx/kit/spec.yaml" ||
-    fail "did not get the vaadin preset: $(cat "$REPO/.sbx/kit/spec.yaml")"
-  [[ "$stderr" == *"'vaadin' preset"* ]] || fail "unexpected stderr: $stderr"
+  made_from temurin25
+  [[ "$stderr" == *"No terminal to ask at"* ]] || fail "unexpected stderr: $stderr"
 }
 
-@test "--init vaadin-claude resolves the vaadin-claude preset" {
-  make_preset_base
-  init_preset "$REPO" vaadin-claude
+@test "each preset is a short name for a selection" {
+  local pair
+  for pair in generic=temurin25 vaadin=jbr25-vaadin-playwright \
+    vaadin-claude=jbr25-vaadin-playwright-skills-statusline; do
+    rm -rf "$REPO/.sbx"
+    init_kit "$REPO" "${pair%%=*}"
+    assert_success
+    made_from "${pair#*=}"
+  done
+}
+
+@test "--init takes a selection" {
+  init_kit "$REPO" codex-temurin21-vaadin
   assert_success
-  grep -q 'displayName: my-app claude' "$REPO/.sbx/kit/spec.yaml" ||
-    fail "did not get the vaadin-claude preset: $(cat "$REPO/.sbx/kit/spec.yaml")"
-  [[ "$stderr" == *"'vaadin-claude' preset"* ]] || fail "unexpected stderr: $stderr"
+  made_from codex-temurin21-vaadin
+  grep -q '^# task-agent: agent=codex$' "$REPO/.sbx/kit/spec.yaml" ||
+    fail "the kit does not name its agent"
+}
+
+@test "--init prints the selection that creates the same kit again" {
+  init_kit "$REPO" vaadin
+  assert_success
+  [[ "$stderr" == *"task-agent --init jbr25-vaadin-playwright"* ]] ||
+    fail "unexpected stderr: $stderr"
 }
 
 @test "an unknown preset fails, names the known ones, and creates nothing" {
-  make_preset_base
-  init_preset "$REPO" nosuchpreset
+  init_kit "$REPO" nosuchpreset
   assert_failure
   [[ "$stderr" == *"Unknown preset: nosuchpreset"* ]] ||
     fail "unexpected stderr: $stderr"
   [[ "$stderr" == *"generic"* && "$stderr" == *"vaadin"* &&
     "$stderr" == *"vaadin-claude"* ]] ||
     fail "error does not list the available presets: $stderr"
-  assert_file_not_exists "$REPO/.sbx/kit/spec.yaml"
-}
-
-@test "an unknown preset creates no .sbx directory at all" {
-  # An unknown preset is an argument error, so it must be caught before the
-  # project is touched — not leave an empty .sbx/kit behind.
-  make_preset_base
-  init_preset "$REPO" nosuchpreset
-  assert_failure
   assert_file_not_exists "$REPO/.sbx"
 }
 
-@test "an unknown preset leaves an already-present kit directory untouched" {
-  make_preset_base
+@test "a wrong selection fails before anything is downloaded or created" {
+  BASE="file://$TMP/nowhere"
+  local arg
+  for arg in jbr25-nosuch codex-vaadin codex-jbr25-statusline gemini-jbr25; do
+    init_kit "$REPO" "$arg"
+    assert_failure
+    [[ "$stderr" != *"Downloading"* ]] || fail "'$arg' got as far as: $stderr"
+    assert_file_not_exists "$REPO/.sbx"
+  done
+}
+
+@test "a JDK that is not in the catalogue fails and lists the ones that are" {
+  init_kit "$REPO" jbr8
+  assert_failure
+  [[ "$stderr" == *"Unknown JDK: jbr8"* && "$stderr" == *"temurin8"* ]] ||
+    fail "unexpected stderr: $stderr"
+  assert_file_not_exists "$REPO/.sbx"
+}
+
+@test "an unreachable template creates nothing" {
+  BASE="file://$TMP/nowhere"
+  init_kit "$REPO" jbr25
+  assert_failure
+  [[ "$stderr" == *"Failed to download"* ]] || fail "unexpected stderr: $stderr"
+  assert_file_not_exists "$REPO/.sbx"
+}
+
+@test "a template of a newer format creates nothing and asks for --update" {
+  mkdir -p "$TMP/base/presets/template"
+  cp "$AGENT_REPO_ROOT/presets/java-versions.conf" "$TMP/base/presets/"
+  printf '# @format 999\n' >"$TMP/base/presets/template/spec.yaml"
+  BASE="file://$TMP/base"
+  init_kit "$REPO" jbr25
+  assert_failure
+  [[ "$stderr" == *"task-agent --update"* ]] || fail "unexpected stderr: $stderr"
+  assert_file_not_exists "$REPO/.sbx"
+}
+
+@test "a failed --init leaves an already-present kit directory untouched" {
   mkdir -p "$REPO/.sbx/kit"
   printf 'notes\n' >"$REPO/.sbx/kit/README.md"
-
-  init_preset "$REPO" nosuchpreset
+  init_kit "$REPO" nosuchpreset
   assert_failure
-  assert_file_exists "$REPO/.sbx/kit/README.md"
-  local leftovers
-  leftovers="$(find "$REPO/.sbx/kit" -name '.spec.yaml.*' 2>/dev/null | wc -l | tr -d ' ')"
-  assert_equal "$leftovers" "0"
+  assert_equal "$(ls -A "$REPO/.sbx/kit")" "README.md"
 }
 
-# --- the __PROJECT__ placeholder --------------------------------------------
-
-@test "__PROJECT__ is replaced with the project directory name" {
-  make_preset_base
-  init_preset "$REPO" vaadin
+@test "--init leaves only spec.yaml in the kit, and nothing in the temporary directory" {
+  mkdir -p "$TMP/tmp"
+  TMPDIR="$TMP/tmp" init_kit "$REPO" vaadin
   assert_success
-  grep -q '^displayName: my-app env$' "$REPO/.sbx/kit/spec.yaml" ||
-    fail "placeholder not substituted: $(cat "$REPO/.sbx/kit/spec.yaml")"
-  ! grep -q '__PROJECT__' "$REPO/.sbx/kit/spec.yaml" ||
-    fail "placeholder survived: $(cat "$REPO/.sbx/kit/spec.yaml")"
+  assert_equal "$(ls -A "$REPO/.sbx/kit")" "spec.yaml"
+  assert_equal "$(ls -A "$TMP/tmp")" ""
 }
 
-@test "every __PROJECT__ occurrence is replaced, not just the first" {
-  make_preset_base
-  init_preset "$REPO" vaadin
-  assert_success
-  local count
-  count="$(grep -c 'my-app' "$REPO/.sbx/kit/spec.yaml")"
-  assert_equal "$count" "2"
-}
-
-@test "a project name needing slugification is slugified" {
-  make_preset_base
+@test "the project's name is used, slugified" {
   local spacey="$TMP/My Vaadin App"
   make_repo "$spacey" >/dev/null
-  init_preset "$spacey" vaadin
+  init_kit "$spacey" vaadin
   assert_success
-  grep -q '^displayName: my-vaadin-app env$' "$spacey/.sbx/kit/spec.yaml" ||
-    fail "unexpected name: $(cat "$spacey/.sbx/kit/spec.yaml")"
+  grep -q '^displayName: my-vaadin-app dev environment$' "$spacey/.sbx/kit/spec.yaml" ||
+    fail "unexpected name: $(grep displayName "$spacey/.sbx/kit/spec.yaml")"
 }
 
-@test "a preset without the placeholder is copied byte for byte" {
-  make_preset_base
-  init_preset "$REPO"
+# --- the __PROJECT__ placeholder in a spec of one's own ----------------------
+
+@test "__PROJECT__ is replaced everywhere in a TASK_AGENT_KIT_URL spec" {
+  printf 'displayName: __PROJECT__ env\ndescription: __PROJECT__ kit\n' >"$FIXTURE"
+  init_in "$REPO"
   assert_success
-  run diff "$BASE/presets/generic/spec.yaml" "$REPO/.sbx/kit/spec.yaml"
-  assert_success
+  assert_equal "$(cat "$REPO/.sbx/kit/spec.yaml")" \
+    $'displayName: my-app env\ndescription: my-app kit'
 }
 
 # --- precedence and interaction ---------------------------------------------
 
-@test "TASK_AGENT_KIT_URL wins over an explicitly named preset, and warns" {
-  make_preset_base
+@test "TASK_AGENT_KIT_URL wins over an argument, and says which one it ignores" {
   run --separate-stderr env \
     TASK_AGENT_KIT_URL="file://$FIXTURE" \
-    TASK_AGENT_PRESET_BASE_URL="file://$BASE" \
     bash -c "cd '$REPO' && '$TASK_AGENT' --init vaadin"
   assert_success
+  [[ "$stderr" == *"ignoring 'vaadin'"* ]] || fail "unexpected stderr: $stderr"
   run diff "$FIXTURE" "$REPO/.sbx/kit/spec.yaml"
   assert_success
 }
 
-@test "the override warning names the ignored preset" {
-  make_preset_base
-  run --separate-stderr env \
-    TASK_AGENT_KIT_URL="file://$FIXTURE" \
-    TASK_AGENT_PRESET_BASE_URL="file://$BASE" \
-    bash -c "cd '$REPO' && '$TASK_AGENT' --init vaadin"
-  assert_success
-  [[ "$stderr" == *"ignoring the 'vaadin' preset"* ]] ||
-    fail "unexpected stderr: $stderr"
-}
-
-@test "TASK_AGENT_KIT_URL without a preset warns about nothing" {
-  make_preset_base
+@test "TASK_AGENT_KIT_URL without an argument warns about nothing" {
   init_in "$REPO"
   assert_success
   [[ "$stderr" != *"ignoring"* ]] || fail "unexpected warning: $stderr"
 }
 
 @test "--base is still rejected when a preset is given" {
-  make_preset_base
-  init_preset "$REPO" "vaadin --base main"
+  init_kit "$REPO" "vaadin --base main"
   assert_failure
   [[ "$stderr" == *"--base is not valid with --init"* ]] ||
     fail "unexpected stderr: $stderr"
 }
 
 @test "two presets are rejected" {
-  make_preset_base
-  init_preset "$REPO" "generic vaadin"
+  init_kit "$REPO" "generic vaadin"
   assert_failure
   [[ "$stderr" == *"Unexpected extra argument"* ]] ||
     fail "unexpected stderr: $stderr"
 }
 
-@test "the vaadin preset points at the licence section of the README" {
-  make_preset_base
-  init_preset "$REPO" vaadin
-  assert_success
+@test "only a kit with Vaadin points at the licence section of the README" {
+  init_kit "$REPO" vaadin
   [[ "$stderr" == *"licence"* && "$stderr" == *"README"* ]] ||
     fail "no licence pointer: $stderr"
-}
-
-@test "the vaadin-claude preset points at the licence section of the README" {
-  make_preset_base
-  init_preset "$REPO" vaadin-claude
-  assert_success
-  [[ "$stderr" == *"licence"* && "$stderr" == *"README"* ]] ||
-    fail "no licence pointer: $stderr"
-}
-
-@test "the generic preset prints no licence pointer" {
-  make_preset_base
-  init_preset "$REPO"
-  assert_success
+  rm -rf "$REPO/.sbx"
+  init_kit "$REPO" generic
   [[ "$stderr" != *"licence"* ]] || fail "unexpected licence note: $stderr"
 }
 
-# --- the shipped presets ----------------------------------------------------
+@test "--init says how to sign the selected agent in" {
+  init_kit "$REPO" codex-temurin25
+  [[ "$stderr" == *"sbx secret set openai"* ]] || fail "unexpected stderr: $stderr"
+  rm -rf "$REPO/.sbx"
+  init_kit "$REPO" copilot-temurin25
+  [[ "$stderr" == *"sbx secret set github"* ]] || fail "unexpected stderr: $stderr"
+  rm -rf "$REPO/.sbx"
+  init_kit "$REPO" antigravity-temurin25
+  [[ "$stderr" == *"sbx secret set google"* ]] || fail "unexpected stderr: $stderr"
+}
+
+# --- the frozen presets -----------------------------------------------------
 #
-# presets/<name>/spec.yaml in this repo IS what gets downloaded: the default
-# TASK_AGENT_PRESET_BASE_URL points at this repository, so the authored file and
-# the published file are the same file. These guard the contract those files have
-# with the code above.
+# task-agent up to v0.10.0 downloads presets/<name>/spec.yaml from the default
+# branch. Nothing in this version reads those files, so deleting or changing one
+# breaks --init only for others, where no other test would notice.
 
-@test "every preset named by scaffold_preset_url exists in this repo" {
-  local root="${AGENT_LIB%/lib}" name
-  for name in generic vaadin vaadin-claude; do
-    assert_file_exists "$root/presets/$name/spec.yaml"
-  done
-}
-
-@test "every shipped preset uses the __PROJECT__ placeholder in its display name" {
-  # v3 has no `name:` field (strict decoding rejects it), so displayName is
-  # where the project's name goes.
-  local root="${AGENT_LIB%/lib}" name
-  for name in generic vaadin vaadin-claude; do
-    grep -q '^displayName: __PROJECT__ ' "$root/presets/$name/spec.yaml" ||
-      fail "preset '$name' does not use the placeholder in its display name"
-  done
-}
-
-@test "every shipped preset is a schema v3 kit" {
-  # sbx v0.51.0 resolves the claude agent to a v3 kit and refuses to compose it
-  # with v1/v2 kits (issue #43). Without the syntax line on line 1, sbx parses
-  # the file as a Dockerfile.
-  local root="${AGENT_LIB%/lib}" name spec
-  for name in generic vaadin vaadin-claude; do
-    spec="$root/presets/$name/spec.yaml"
-    assert_equal "$(head -n 1 "$spec")" "# syntax=docker/sandbox-kit:3"
-    grep -q '^schemaVersion: "3"$' "$spec" ||
-      fail "preset '$name' is not schema version 3"
-    ! grep -Eq '^(name|setup|environment|permissions):' "$spec" ||
-      fail "preset '$name' still uses a v2 top-level key"
-  done
-}
-
-@test "every shipped preset installs JDK 25 and fills its truststore" {
-  # The v3 claude workload ships no JDK, and its truststore stays empty until
-  # update-ca-certificates runs — Maven then fails on every download.
-  local root="${AGENT_LIB%/lib}" name spec
-  for name in generic vaadin vaadin-claude; do
-    spec="$root/presets/$name/spec.yaml"
-    grep -q 'openjdk-25-jdk-headless' "$spec" ||
-      fail "preset '$name' installs no JDK 25"
-    grep -q 'update-ca-certificates -f' "$spec" ||
-      fail "preset '$name' leaves the Java truststore empty"
-  done
-}
-
-@test "every shipped preset updates Claude Code at setup time" {
-  # The workload image bakes in whatever Claude Code was current when it was
-  # built, and nothing in a sandbox ever refreshes it (issue #19). Every preset
-  # has to ask, including the generic one — an agent weeks out of date is not a
-  # Vaadin-specific problem.
-  local root="${AGENT_LIB%/lib}" name
-  for name in generic vaadin vaadin-claude; do
-    grep -q 'claude update' "$root/presets/$name/spec.yaml" ||
-      fail "preset '$name' never updates Claude Code"
-  done
-}
-
-@test "the Claude Code update cannot fail a sandbox build" {
-  # Best-effort on purpose: an update that cannot reach the network must not
-  # stop the sandbox from being created, because the image's version still
-  # works. Dropping the guard would make every offline `task-agent <branch>`
-  # fail at sandbox creation.
-  local root="${AGENT_LIB%/lib}" name
-  for name in generic vaadin vaadin-claude; do
-    grep -q 'claude update || true' "$root/presets/$name/spec.yaml" ||
-      fail "preset '$name' lets a failed update break sandbox creation"
-  done
-}
-
-@test "the generic preset carries no Vaadin-specific configuration" {
-  # The kit --init used to download was Vaadin-specific despite being the
-  # default. `generic` must stay generic; Vaadin is an explicit --init vaadin.
-  local shipped="${AGENT_LIB%/lib}/presets/generic/spec.yaml"
-  ! grep -qi 'vaadin' "$shipped" ||
-    fail "the generic preset mentions Vaadin: $(grep -i vaadin "$shipped")"
+@test "the presets older versions download are still there, unchanged" {
+  local root="$AGENT_REPO_ROOT/presets"
+  assert_equal "$(cat "$root/generic/spec.yaml" "$root/vaadin/spec.yaml" \
+    "$root/vaadin-claude/spec.yaml" | cksum)" "4229416490 22215"
 }
 
 @test "the preset base URL points at this repository" {
@@ -519,116 +434,13 @@ init_preset() {
 
 # --- optional network test --------------------------------------------------
 
-@test "the real generic preset URL is reachable and non-empty (TASK_AGENT_NETWORK_TESTS=1)" {
-  [[ -n "${TASK_AGENT_NETWORK_TESTS:-}" ]] ||
-    skip "set TASK_AGENT_NETWORK_TESTS=1 to test against the real URL"
-
-  run --separate-stderr bash -c "cd '$REPO' && '$TASK_AGENT' --init"
-  assert_success
-  assert_file_exists "$REPO/.sbx/kit/spec.yaml"
-  [[ -s "$REPO/.sbx/kit/spec.yaml" ]] || fail "downloaded spec.yaml is empty"
-  grep -q 'schemaVersion' "$REPO/.sbx/kit/spec.yaml" ||
-    fail "downloaded spec.yaml does not look like a kit spec"
-}
-
-@test "the real vaadin preset URL is reachable and substituted (TASK_AGENT_NETWORK_TESTS=1)" {
-  # Presets are published from this repository's default branch, so this test
-  # fails until the preset files are pushed there.
+@test "--init works against the published files (TASK_AGENT_NETWORK_TESTS=1)" {
+  # They are published from this repository's default branch, so this fails until
+  # they are pushed there.
   [[ -n "${TASK_AGENT_NETWORK_TESTS:-}" ]] ||
     skip "set TASK_AGENT_NETWORK_TESTS=1 to test against the real URL"
 
   run --separate-stderr bash -c "cd '$REPO' && '$TASK_AGENT' --init vaadin"
   assert_success
-  grep -q '^displayName: my-app ' "$REPO/.sbx/kit/spec.yaml" ||
-    fail "unexpected name: $(grep '^displayName:' "$REPO/.sbx/kit/spec.yaml")"
-}
-
-@test "the real vaadin-claude preset URL is reachable and substituted (TASK_AGENT_NETWORK_TESTS=1)" {
-  # Presets are published from this repository's default branch, so this test
-  # fails until the preset files are pushed there.
-  [[ -n "${TASK_AGENT_NETWORK_TESTS:-}" ]] ||
-    skip "set TASK_AGENT_NETWORK_TESTS=1 to test against the real URL"
-
-  run --separate-stderr bash -c "cd '$REPO' && '$TASK_AGENT' --init vaadin-claude"
-  assert_success
-  grep -q '^displayName: my-app ' "$REPO/.sbx/kit/spec.yaml" ||
-    fail "unexpected name: $(grep '^displayName:' "$REPO/.sbx/kit/spec.yaml")"
-}
-
-# --- the vaadin-claude preset's agent configuration -------------------------
-#
-# This preset is the only place agent configuration lives: task-agent itself
-# never writes any (docs/adr/0003-agent-configuration-lives-in-the-preset-kit.md).
-# These guard the two properties of that setup step that are not obvious from
-# reading it, and that would fail silently inside a sandbox.
-
-@test "the vaadin-claude preset configures a status line" {
-  local shipped="${AGENT_LIB%/lib}/presets/vaadin-claude/spec.yaml"
-  grep -q 'statusLine' "$shipped" ||
-    fail "the vaadin-claude preset configures no status line"
-  grep -q 'used_percentage' "$shipped" ||
-    fail "the status line does not read the context-window usage"
-}
-
-@test "the vaadin-claude preset merges settings.json rather than replacing it" {
-  # ~/.claude/settings.json is seeded by Docker Sandboxes. Overwriting it would
-  # throw that away, so the step must go through jq.
-  local shipped="${AGENT_LIB%/lib}/presets/vaadin-claude/spec.yaml"
-  grep -q 'jq --arg cmd' "$shipped" ||
-    fail "the vaadin-claude preset does not merge settings.json with jq"
-  ! grep -q "cat >.*settings.json" "$shipped" ||
-    fail "the vaadin-claude preset overwrites settings.json"
-}
-
-@test "the vaadin-claude preset never writes into ~/.claude/skills" {
-  # That path is a read-write mount of the *host* skills directory: writing
-  # there would leak sandbox configuration onto the developer's machine.
-  # Comment lines are excluded: the preset explains the hazard in one, and
-  # explaining it is not doing it.
-  local shipped="${AGENT_LIB%/lib}/presets/vaadin-claude/spec.yaml"
-  ! grep -v '^[[:space:]]*#' "$shipped" | grep -q '\.claude/skills' ||
-    fail "the vaadin-claude preset writes into the host's skills directory"
-}
-
-@test "the vaadin-claude preset installs the skill plugins" {
-  local shipped="${AGENT_LIB%/lib}/presets/vaadin-claude/spec.yaml"
-  grep -q 'claude plugin install vaadin-skills@vaadin-marketplace' "$shipped" ||
-    fail "the vaadin-claude preset does not install the Vaadin skills"
-  grep -q 'claude plugin install mattpocock-skills@claude-plugins-official' "$shipped" ||
-    fail "the vaadin-claude preset does not install the general skills"
-}
-
-@test "vaadin presets default to JetBrains Runtime (#49)" {
-  local name spec
-  for name in vaadin vaadin-claude; do
-    spec="$BATS_TEST_DIRNAME/../../presets/$name/spec.yaml"
-    grep -q 'intellij-jbr/' "$spec" || fail "preset '$name' does not install JBR"
-    grep -q 'cache-redirector.jetbrains.com' "$spec" || fail "preset '$name' does not allow the JBR host"
-  done
-}
-
-@test "every shipped preset reaches the GitHub API at runtime" {
-  local name spec
-  for name in generic vaadin vaadin-claude; do
-    spec="$BATS_TEST_DIRNAME/../../presets/$name/spec.yaml"
-    grep -q 'api.github.com' "$spec" || fail "preset '$name' does not allow api.github.com"
-  done
-}
-
-@test "every shipped preset carries the OPENAI_API_KEY placeholder and allows api.openai.com (#55)" {
-  local name spec
-  for name in generic vaadin vaadin-claude; do
-    spec="$BATS_TEST_DIRNAME/../../presets/$name/spec.yaml"
-    grep -q 'env: OPENAI_API_KEY' "$spec" || fail "preset '$name' has no OPENAI_API_KEY arg"
-    grep -q 'default: proxy-managed' "$spec" || fail "preset '$name' placeholder is not proxy-managed"
-    grep -q -- '- api.openai.com' "$spec" || fail "preset '$name' does not allow api.openai.com"
-  done
-}
-
-@test "vaadin presets allow the licence server at runtime (#57)" {
-  local name spec
-  for name in vaadin vaadin-claude; do
-    spec="$BATS_TEST_DIRNAME/../../presets/$name/spec.yaml"
-    grep -q -- '- tools.vaadin.com' "$spec" || fail "preset '$name' does not allow tools.vaadin.com"
-  done
+  made_from jbr25-vaadin-playwright
 }

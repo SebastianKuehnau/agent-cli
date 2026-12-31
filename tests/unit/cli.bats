@@ -189,10 +189,9 @@ cli() {
     fail "unexpected stderr: $stderr"
 }
 
-@test "--init's positional argument is a preset, so a branch name is rejected" {
-  # --init used to reject every positional argument. It now takes one: a preset
-  # name. A branch name is not one, so it still fails — with the message that
-  # says what the argument is actually for.
+@test "--init's positional argument is a preset or selection, so a branch name is rejected" {
+  # A branch name is neither, so it fails with the message that says what the
+  # argument is actually for.
   cli --init feature/x
   assert_failure
   [[ "$stderr" == *"Unknown preset: feature/x"* ]] ||
