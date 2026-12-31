@@ -35,7 +35,7 @@ agents_label() {
     claude) printf 'Claude Code' ;;
     codex) printf 'OpenAI Codex' ;;
     copilot) printf 'GitHub Copilot CLI' ;;
-    antigravity) printf 'Google Antigravity (successor of Gemini CLI)' ;;
+    antigravity) printf 'Google Antigravity' ;;
   esac
 }
 
