@@ -421,6 +421,17 @@ made_from() {
     "$root/vaadin-claude/spec.yaml" | cksum)" "4229416490 22215"
 }
 
+@test "the Codex login hint does not replace a stored API key unasked" {
+  # `sbx secret set openai --oauth` overwrites the key that apps in every
+  # sandbox use for api.openai.com.
+  init_kit "$REPO" codex-temurin25
+  assert_success
+  local all="$stderr"
+  [[ "$all" == *"sbx secret set openai"* ]] || fail "no login hint: $all"
+  [[ "$all" != *"openai --oauth"* ]] || fail "suggests OAuth as the default: $all"
+  [[ "$all" == *"replaces the API key"* ]] || fail "no warning about --oauth: $all"
+}
+
 @test "the preset base URL points at this repository" {
   run bash -c "
     source '$AGENT_LIB/logging.sh'

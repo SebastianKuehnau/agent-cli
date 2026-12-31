@@ -135,17 +135,22 @@ Options:
 
 ### Using OpenAI inside a sandbox
 
-Every kit sets `OPENAI_API_KEY=proxy-managed` and allow
+Every kit sets `OPENAI_API_KEY=proxy-managed` and allows
 `api.openai.com`, because apps such as Spring AI treat an empty variable as "not configured". The
 value is only a placeholder: the real key is injected by the sbx proxy once you register it on the host.
 
 ```bash
-sbx secret set -g openai -t "$OPENAI_API_KEY"                        # all future sandboxes
+sbx secret set openai -t "$OPENAI_API_KEY"                           # all sandboxes
 sbx secret set openai --sandbox <sandbox-name> -t "$OPENAI_API_KEY"  # an existing one
 ```
 
 Without that secret the app calls OpenAI and gets a 401 rather than its own "not configured" message.
 An existing sandbox only gets the variable after it is rebuilt from the changed kit.
+
+This needs an API key. sbx keeps one `openai` secret per scope, and `sbx secret set openai --oauth` (a
+ChatGPT login, for Codex) **replaces** the key. That login is only valid for `chatgpt.com`, so apps then
+get no access to `api.openai.com`. If an app needs that access, keep the API key; Codex works with it
+too.
 
 ### Initialise a project
 
@@ -251,7 +256,7 @@ A kit without that line is for Claude Code. Sign the agent in once per machine, 
 | Agent | |
 | --- | --- |
 | `claude` | asks when it starts |
-| `codex` | `sbx secret set openai --oauth` |
+| `codex` | `sbx secret set openai` for an API key; nothing to do if one is stored. With `--oauth` it uses your ChatGPT plan, but [replaces the key](#using-openai-inside-a-sandbox) |
 | `copilot` | the GitHub secret from [GitHub in the sandbox](#github-in-the-sandbox); the account needs Copilot |
 | `antigravity` | `sbx secret set google` |
 

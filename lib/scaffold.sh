@@ -361,6 +361,12 @@ scaffold_notes() {
     info "Once per machine, sign $(agents_label "$AGENT_SEL_AGENT") in:"
     info "  $hint"
   fi
+  if [[ "$AGENT_SEL_AGENT" == "codex" ]]; then
+    # sbx holds one openai secret. Signed in with OAuth it serves chatgpt.com
+    # only, so apps in every sandbox lose their access to api.openai.com.
+    info "An API key you already stored works too. Add --oauth to use a ChatGPT"
+    info "plan instead; that replaces the API key, also for apps in your sandboxes."
+  fi
   if [[ "$AGENT_SEL_AGENT" != "copilot" ]]; then
     info ""
     info "git push and gh need your GitHub token as an sbx secret; see 'GitHub in"

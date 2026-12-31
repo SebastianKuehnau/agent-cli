@@ -55,7 +55,7 @@ agents_sbx_ref() {
 agents_login_hint() {
   # shellcheck disable=SC2016  # printed for the user to run, not expanded here.
   case "$1" in
-    codex) printf 'sbx secret set openai --oauth' ;;
+    codex) printf 'sbx secret set openai' ;;
     copilot) printf 'sbx secret set github --command "$(command -v gh) auth token" --refresh on-demand' ;;
     antigravity) printf 'sbx secret set google' ;;
   esac
