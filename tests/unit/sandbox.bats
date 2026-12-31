@@ -25,7 +25,8 @@ setup() {
 }
 
 @test "sandbox_require_cli gives an actionable error when sbx is missing" {
-  run --separate-stderr env PATH="/usr/bin:/bin" bash -c "
+  make_path_without_sbx "$TMP/nosbx"
+  run --separate-stderr env PATH="$TMP/nosbx" bash -c "
     source '$AGENT_LIB/logging.sh'
     source '$AGENT_LIB/sandbox.sh'
     sandbox_require_cli

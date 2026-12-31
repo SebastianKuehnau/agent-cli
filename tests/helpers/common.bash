@@ -268,6 +268,19 @@ FAKE
   export PATH="$dir/bin:$PATH"
 }
 
+# make_path_without_sbx <dir>
+#
+# Fill <dir> with links to every system tool except sbx, for use as the whole
+# PATH. Naming /usr/bin:/bin instead is not enough: a packaged Linux install of
+# Docker Sandboxes puts sbx exactly there.
+make_path_without_sbx() {
+  local dir="$1" tool
+  mkdir -p "$dir"
+  for tool in /bin/* /usr/bin/*; do
+    [[ "${tool##*/}" == "sbx" ]] || ln -sf "$tool" "$dir/"
+  done
+}
+
 # fake_sbx_add_sandbox <name>
 fake_sbx_add_sandbox() {
   printf '%s\n' "$1" >>"$FAKE_SBX_DIR/sandboxes"
