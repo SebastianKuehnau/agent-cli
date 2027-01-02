@@ -439,7 +439,7 @@ cmd_list() {
 }
 
 cmd_update() {
-  if [[ -d "$AGENT_LIB_DIR" ]]; then
+  if ! selfupdate_is_bundle "$AGENT_SELF"; then
     die "This install uses separate lib/ files (a git checkout)." \
       "There is nothing for --update to replace here. Update it with:" \
       "  git -C '${AGENT_LIB_DIR%/lib}' pull"

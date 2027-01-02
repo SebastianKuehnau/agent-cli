@@ -455,11 +455,14 @@ that release's `task-agent` asset — plus an identical copy named `agent-task`,
 before the rename look for that asset name and would otherwise get a 404 from `--update` instead of
 the release that renames the tool. Keep publishing both.
 
-`cmd_update` (`bin/task-agent`) tells the two supported install shapes apart by checking whether
-`$AGENT_LIB_DIR` exists: if it does, this is a git checkout (or a symlink into one) and `--update` has
-nothing of its own to replace, so it refuses with a `git pull` hint; if it does not, this is a
-single-file bundle install and `--update` downloads the latest release over it in place
-(`lib/selfupdate.sh`, mirroring `scaffold_init`'s atomic-download pattern). This is also the fix for
+`cmd_update` (`bin/task-agent`) tells the two supported install shapes apart by asking which
+file its own code was loaded from (`selfupdate_is_bundle`): if that is `lib/selfupdate.sh`, this is a
+git checkout (or a symlink into one) and `--update` has nothing of its own to replace, so it refuses
+with a `git pull` hint; if it is the running `task-agent` itself, this is a single-file bundle install
+and `--update` downloads the latest release over it in place (`lib/selfupdate.sh`, mirroring
+`scaffold_init`'s atomic-download pattern). Do not go back to checking whether `$AGENT_LIB_DIR`
+exists: for a bundle in `~/.local/bin` that is `~/.local/lib`, which other tools create, and
+`--update` then refused for good (issue #60). The bundle is also the fix for
 the original bug report (issue #5): a bundle has no `source` lines to fail on in the first place, so
 it can never hit the "`lib/*.sh`: No such file or directory" crash that a single file dropped next to
 a `--init`-only script could.

@@ -142,7 +142,7 @@ arg:run"
   assert_equal "$bundled" "$output"
 }
 
-@test "--update on the bundle proceeds instead of refusing, since lib/ is absent" {
+@test "--update on the bundle proceeds instead of refusing" {
   # Both URLs are local: an unresolvable version probe warns and falls through
   # to the download, which is the step under test here.
   run --separate-stderr env \
@@ -150,15 +150,51 @@ arg:run"
     TASK_AGENT_LATEST_URL="file://$TMP/no-such-release" \
     "$INSTALL_DIR/task-agent" --update
   assert_failure
-  # It must fail on the download (no such fixture), not on the lib/ check.
+  # It must fail on the download (no such fixture), not on the checkout check.
   [[ "$stderr" == *"Failed to download"* ]] || fail "unexpected stderr: $stderr"
   [[ "$stderr" != *"git checkout"* ]] || fail "bundle was wrongly treated as a git checkout: $stderr"
 }
 
-@test "--update on a checkout (this repo) refuses, since lib/ is present" {
+@test "--update on a checkout (this repo) refuses" {
   run --separate-stderr "$TASK_AGENT" --update
   assert_failure
   [[ "$stderr" == *"git checkout"* ]] || fail "unexpected stderr: $stderr"
+}
+
+@test "--update on the bundle ignores a lib/ that is not task-agent's (#60)" {
+  # ~/.local/bin is where the README installs the bundle, and other tools put
+  # files in ~/.local/lib. That directory says nothing about this install.
+  local prefix="$TMP/home/.local"
+  mkdir -p "$prefix/bin" "$prefix/lib/python3" "$TMP/links"
+  cp "$BUNDLE" "$prefix/bin/task-agent"
+  ln -s "$prefix/bin/task-agent" "$TMP/links/task-agent"
+  printf '#!/usr/bin/env bash\necho updated\n' >"$TMP/new-release"
+
+  local invoked
+  for invoked in "$prefix/bin/task-agent" "$TMP/links/task-agent"; do
+    cp "$BUNDLE" "$prefix/bin/task-agent"
+    run --separate-stderr env \
+      TASK_AGENT_UPDATE_URL="file://$TMP/new-release" \
+      TASK_AGENT_LATEST_URL="file://$TMP/no-such-release" \
+      "$invoked" --update
+    assert_success
+    [[ "$stderr" != *"git checkout"* ]] ||
+      fail "bundle was wrongly treated as a git checkout: $stderr"
+
+    run "$prefix/bin/task-agent"
+    assert_success
+    assert_equal "$output" "updated"
+  done
+
+  # The symlink is followed, not replaced by the download.
+  [[ -L "$TMP/links/task-agent" ]] || fail "the symlink was overwritten"
+}
+
+@test "--update on a checkout refuses when run through a symlink" {
+  ln -s "$TASK_AGENT" "$TMP/linked-task-agent"
+  run --separate-stderr "$TMP/linked-task-agent" --update
+  assert_failure
+  [[ "$stderr" == *"git -C '$AGENT_REPO_ROOT' pull"* ]] || fail "unexpected stderr: $stderr"
 }
 
 @test "--list on the bundle works, with no sibling lib/" {

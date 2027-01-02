@@ -13,12 +13,25 @@ if [[ -n "${AGENT_SELFUPDATE_SH_LOADED:-}" ]]; then
 fi
 AGENT_SELFUPDATE_SH_LOADED=1
 
+# The file this code was loaded from: lib/selfupdate.sh in a checkout, and the
+# installed task-agent itself in the single-file bundle.
+readonly AGENT_SELFUPDATE_FILE="${BASH_SOURCE[0]}"
+
 # Overridable so tests can point at local file:// URLs (curl handles those
 # natively) instead of depending on GitHub being reachable.
 : "${TASK_AGENT_REPO:=SebastianKuehnau/agent-cli}"
 : "${TASK_AGENT_UPDATE_ASSET:=task-agent}"
 : "${TASK_AGENT_UPDATE_URL:=https://github.com/${TASK_AGENT_REPO}/releases/latest/download/${TASK_AGENT_UPDATE_ASSET}}"
 : "${TASK_AGENT_LATEST_URL:=https://github.com/${TASK_AGENT_REPO}/releases/latest}"
+
+# selfupdate_is_bundle <self-path>
+#
+# Is <self-path> a single-file install? It is when this function lives in that
+# very file. Never decide it by looking for a lib/ directory: ~/.local/lib and
+# /usr/local/lib belong to other tools (issue #60).
+selfupdate_is_bundle() {
+  [[ "$AGENT_SELFUPDATE_FILE" -ef "$1" ]]
+}
 
 # selfupdate_latest_version
 #

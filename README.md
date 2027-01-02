@@ -761,6 +761,17 @@ can never leave you unable to update.
 This only works for a single-file install (see [Install](#install) above) — a git checkout has
 nothing for `--update` to replace, and is told to run `git pull` instead.
 
+Up to v0.11.0, a single-file install could be mistaken for a git checkout: `--update` stopped with
+`This install uses separate lib/ files` whenever a `lib` directory happened to sit next to its `bin`, such
+as `~/.local/lib`. Such an install cannot fetch the fix itself. Download it once more by hand, and
+`--update` works from then on:
+
+```bash
+curl -fLo ~/.local/bin/task-agent \
+  https://github.com/SebastianKuehnau/agent-cli/releases/latest/download/task-agent
+chmod +x ~/.local/bin/task-agent
+```
+
 ## Development
 
 ```bash
